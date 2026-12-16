@@ -58,6 +58,13 @@ body:has(#setup:not([hidden])) { background-image:url("data:image/svg+xml,%3Csvg
 .bar h2 { overflow-wrap:anywhere; }
 #live { gap:12px; }
 #clock { padding:2px 10px; border-radius:18px; background:var(--sage); color:#fff; font-weight:500; font-variant-numeric:tabular-nums; }
+#live[data-st=run] #clock { background:var(--terra); }
+#live[data-st=idle] #clock, #live[data-st=pause] #clock { background:var(--gray); }
+#recState::before { content:""; display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:#fff; vertical-align:1px; }
+#live[data-st=run] #recState::before { animation:blink 1.2s infinite; }
+#live[data-st=pause] #recState::before { width:7px; height:9px; border-radius:0; background:none; border:solid #fff; border-width:0 2px; }
+@keyframes blink { 50% { opacity:.25; } }
+#btnRec { min-width:112px; }
 #meter { width:110px; height:6px; border-radius:18px; background:var(--line); overflow:hidden; }
 #meter i { display:block; width:0; height:100%; border-radius:18px; background:#c67b52; }
 .spacer { margin-left:auto; }
@@ -118,6 +125,18 @@ label.check input { display:inline; width:auto; min-height:0; margin:0; }
 dialog { width:min(520px, calc(100vw - 24px)); padding:24px; border:1px solid var(--line); border-radius:24px; box-shadow:var(--shadow); background:var(--paper); color:var(--ink); }
 dialog::backdrop { background:rgba(46,42,39,.45); }
 dialog label + .hint { margin-top:6px; }
+/* 額度 */
+#btnQuota { font-variant-numeric:tabular-nums; }
+#btnQuota.low { background:#f3e2bb; } #btnQuota.out { background:var(--blush); color:var(--ember); }
+#quotaBody h3 { margin:20px 0 4px; font-family:var(--serif); font-size:16px; line-height:1.5; font-weight:600; }
+#quotaBody h3:first-child { margin-top:12px; }
+.q { display:grid; grid-template-columns:1fr auto; gap:2px 12px; margin:8px 0; font-variant-numeric:tabular-nums; }
+.q > b { font-weight:500; }
+.q > i { grid-column:1/-1; height:6px; border-radius:18px; background:var(--line); overflow:hidden; }
+.q > i > i { display:block; height:100%; border-radius:18px; background:var(--sage); }
+.q.low > i > i { background:var(--mustard); } .q.out > i > i { background:var(--ember); }
+.q > small { grid-column:1/-1; color:var(--gray); font-size:13px; }
+.q.out > small.hit { color:var(--ember); }
 
 @media (max-width:820px) {
   header { padding:12px 16px; } header h1 { width:100%; } header select { flex:1; min-width:0; }
@@ -132,6 +151,7 @@ dialog label + .hint { margin-top:6px; }
   <h1>會議紀錄</h1>
   <select id="history" aria-label="過去的會議"></select>
   <button id="btnNew" class="ghost">新會議</button>
+  <button id="btnQuota" class="ghost" title="看 Groq 和 Gemini 還剩多少額度、何時重置">額度</button>
   <button id="btnSettings" class="ghost">金鑰設定</button>
 </header>
 <main>
@@ -151,16 +171,18 @@ dialog label + .hint { margin-top:6px; }
     </label>
     <label>麥克風裝置<select id="fMic"><option value="">系統預設麥克風</option></select></label>
     <p id="micHint" class="hint" hidden><button id="btnMics" class="ghost">顯示所有麥克風</button> <span id="micMsg"></span></p>
-    <p id="bothHint" class="hint" hidden>按下開始後會跳出分享視窗，請選擇畫面並打開「分享音訊」。建議戴耳機，避免聲音重複。</p>
-    <div class="row" style="margin-top:18px"><button id="btnStart" class="primary">開始錄音</button><span id="setupMsg" class="status err" role="alert"></span></div>
+    <p id="bothHint" class="hint" hidden>按「進入會議」後會跳出分享視窗，請選擇畫面並打開「分享音訊」。建議戴耳機，避免聲音重複。</p>
+    <div class="row" style="margin-top:18px"><button id="btnStart" class="primary">進入會議</button><span id="setupMsg" class="status err" role="alert"></span></div>
+    <p class="hint">進去後可以先看音量條試麥克風，按「開始錄音」才會真的錄，中途可以暫停。<span id="setupQuota"></span></p>
   </section>
 
   <section id="meeting" hidden>
     <div class="bar">
       <h2 id="mTitle"></h2>
-      <span id="live" class="row" hidden><span id="clock">00:00</span><span id="meter" title="音量"><i></i></span><span id="liveMsg" class="status err" role="alert"></span></span>
+      <span id="live" class="row" data-st="idle" hidden><span id="clock" title="實際錄到的時間，不含暫停"><span id="recState">未開始</span> <span id="clockT">00:00</span></span><span id="meter" title="音量"><i></i></span><span id="liveMsg" class="status err" role="alert"></span></span>
       <span class="spacer"></span>
-      <button id="btnStop" class="primary" hidden>結束會議</button>
+      <button id="btnRec" class="primary" hidden>開始錄音</button>
+      <button id="btnStop" hidden>結束會議</button>
       <button id="btnDelete" class="danger" hidden>刪除這場會議</button>
     </div>
     <div class="cols">
@@ -203,6 +225,12 @@ dialog label + .hint { margin-top:6px; }
   <div class="row"><button id="btnTest" class="ghost">測試金鑰</button><span class="spacer"></span><button id="btnCancel">取消</button><button id="btnSave" class="primary">儲存</button></div>
 </dialog>
 
+<dialog id="quotaDlg">
+  <h2>API 剩餘額度</h2>
+  <div id="quotaBody"></div>
+  <p class="hint">這裡的用量是這台裝置的瀏覽器自己記的。Groq 有回報剩餘額度，但沒開放給網頁讀；Google 不回報剩餘額度。所以同一把金鑰在別台裝置或別的程式用掉的不會算進來，額度用完時兩家回報的上限和等待時間才是準的。實際用量請看 <a href="https://console.groq.com/settings/limits" target="_blank" rel="noopener noreferrer">Groq 用量頁</a>、<a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">Google AI Studio</a>。</p>
+  <div class="row" style="margin-top:18px"><span class="spacer"></span><button id="quotaClose" class="primary">關閉</button></div>
+</dialog>
 <dialog id="spkDlg">
   <h2 id="spkTitle">改講者名字</h2>
   <label id="spkPickL">這一行是誰說的<select id="spkPick"></select></label>
@@ -339,13 +367,13 @@ async function render() {
   if (id !== viewId || !m) return;
   const recording = rec?.mid === id;
   $('mTitle').textContent = m.title;
-  $('live').hidden = $('btnStop').hidden = !recording;
+  $('live').hidden = $('btnStop').hidden = $('btnRec').hidden = !recording;
   $('btnDelete').hidden = recording;
   renderTranscript(m, segs, recording); renderSpk(m, segs, recording);
   const waiting = segs.filter(s => s.status === 'pending').length, failed = segs.filter(s => s.status === 'failed').length;
   const st = $('sttStatus');
   st.className = 'status' + (waiting && sttMsg?.err || failed ? ' err' : '');
-  st.textContent = waiting ? `還有 ${waiting} 段等待轉錄${sttMsg ? '：' + sttMsg.text : ''}` : failed ? `有 ${failed} 段轉錄失敗，可按「重試」` : recording ? `錄音中，約每 ${Math.max(1, Math.round(cfg.segSec / 60))} 分鐘更新一次` : segs.length ? '轉錄完成' : '';
+  st.textContent = waiting ? `還有 ${waiting} 段等待轉錄${sttMsg ? '：' + sttMsg.text : ''}` : failed ? `有 ${failed} 段轉錄失敗，可按「重試」` : recording ? (!rec.t0 ? '按「開始錄音」才會開始錄，現在可以先看音量條試麥克風' : !rec.runAt ? '已暫停，暫停中的聲音不會錄進去，按「繼續錄音」接著錄' : `錄音中，約每 ${Math.max(1, Math.round(cfg.segSec / 60))} 分鐘更新一次`) : segs.length ? '轉錄完成' : '';
   for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
   renderOut(m, segs, recording);
 }
@@ -450,7 +478,7 @@ async function askMics() {
 
 /* ---------- 錄音 ---------- */
 const MIME = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => window.MediaRecorder?.isTypeSupported(t));
-async function startMeeting() {
+async function enterMeeting() {
   $('setupMsg').textContent = '';
   if (!cfg.groq) { openSettings(); return; }
   if (!MIME || !navigator.mediaDevices) { $('setupMsg').textContent = '這個瀏覽器不支援錄音，請用新版 Chrome、Edge 或 Safari，並以 https 開啟。'; return; }
@@ -467,15 +495,16 @@ async function startMeeting() {
     for (const s of streams) { const src = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())); src.connect(dest); src.connect(an); }
     const who = streams.length > 1 ? watchWho(ctx, streams.at(-1), streams[0]) : null;
     const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0, diarize: !!cfg.gemini && $('fSpk').checked };
-    localStorage.setItem('mn.vocab', m.vocab); dateEdited = false;
+    localStorage.setItem('mn.vocab', m.vocab); const auto = !dateEdited; dateEdited = false;
     await req(store('meetings', 'readwrite').add(m));
     navigator.storage?.persist?.();
-    rec = { mid: m.id, t0: Date.now(), streams, ctx, dest, an, buf: new Float32Array(an.fftSize), idx: 0, quiet: 0, lastSound: Date.now(), warn: '', saves: [], who };
+    // t0：第一次按「開始錄音」的時間；acc：之前各段實際錄到的秒數；runAt：這次開始錄的時間，暫停中是 0
+    rec = { mid: m.id, t0: 0, acc: 0, runAt: 0, seg: null, auto, streams, ctx, dest, an, buf: new Float32Array(an.fftSize), idx: 0, quiet: 0, lastSound: Date.now(), warn: '', saves: [], who };
     // 持有這個 lock 代表「正在錄」，別的分頁才不會把它當成中斷的會議
     navigator.locks.request('rec-' + m.id, () => new Promise(r => rec.release = r));
     for (const s of streams) for (const t of s.getTracks()) t.addEventListener('ended', () => { if (rec && !rec.stopping) rec.warn = s === streams.at(-1) ? '麥克風已中斷，請結束會議後重新開始' : '電腦聲音已停止分享，目前只錄麥克風'; });
-    rec.seg = newSeg(); rec.timer = setInterval(tick, 250); wakeLock();
-    await show(m.id);
+    rec.timer = setInterval(tick, 250); wakeLock();
+    await show(m.id); recUi(); $('btnRec').focus();
   } catch (e) {
     streams.forEach(s => s.getTracks().forEach(t => t.stop()));
     $('setupMsg').textContent = e.name === 'NotAllowedError' ? '沒有取得麥克風或分享權限，請允許後再試。' : e.name === 'NotFoundError' ? '找不到麥克風。' : e.name === 'OverconstrainedError' ? '選取的麥克風已經拔除，請重新選擇。' : e.message; listMics();
@@ -489,8 +518,8 @@ function watchWho(ctx, mic, sys) {
   merge.connect(sp); sp.connect(mute); mute.connect(ctx.destination);
   const rms = a => { let x = 0; for (const v of a) x += v * v; return Math.sqrt(x / a.length); };
   sp.onaudioprocess = e => {
-    const seg = rec?.seg; if (!seg) return;
-    const m = rms(e.inputBuffer.getChannelData(0)), s = rms(e.inputBuffer.getChannelData(1)), bin = Math.floor(((Date.now() - rec.t0) / 1000 - seg.start) * 2); // 每 0.5 秒一格
+    const seg = rec?.seg; if (!seg || !rec.runAt) return; // 還沒開始或暫停中不記
+    const m = rms(e.inputBuffer.getChannelData(0)), s = rms(e.inputBuffer.getChannelData(1)), bin = Math.floor((recTime() - seg.start) * 2); // 每 0.5 秒一格
     if (bin < 0 || bin > 36000) return;
     const w = seg.who ||= []; while (w.length <= bin) w.push(0);
     w[bin] |= m > 0.01 && m > s * 2 ? 1 : s > 0.01 && s > m * 2 ? 2 : m > 0.01 && s > 0.01 ? 3 : 0; // 1 麥克風、2 電腦聲音、3 同時
@@ -498,13 +527,36 @@ function watchWho(ctx, mic, sys) {
   return sp;
 }
 function newSeg() {
-  const r = new MediaRecorder(rec.dest.stream, { mimeType: MIME, audioBitsPerSecond: 32000 }), seg = { r, idx: rec.idx++, mid: rec.mid, start: (Date.now() - rec.t0) / 1000, max: 0, ticks: 0 }, chunks = [];
+  const r = new MediaRecorder(rec.dest.stream, { mimeType: MIME, audioBitsPerSecond: 32000 }), seg = { r, idx: rec.idx++, mid: rec.mid, start: recTime(), max: 0, ticks: 0 }, chunks = [];
   r.ondataavailable = e => chunks.push(e.data);
   seg.saved = new Promise(ok => r.onstop = async () => { try { await saveSeg(seg, new Blob(chunks, { type: MIME.split(';')[0] })); } finally { ok(); } });
   r.start();
   return seg;
 }
-function endSeg(seg) { seg.dur = (Date.now() - rec.t0) / 1000 - seg.start; rec.saves.push(seg.saved); seg.r.stop(); }
+// 會議時間只算實際錄音的時間，暫停的空檔不算，逐字稿時間才會和錄音對得上
+const recTime = () => rec.acc + (rec.runAt ? (Date.now() - rec.runAt) / 1000 : 0);
+function toggleRec() {
+  if (!rec || rec.stopping) return;
+  if (rec.runAt) { // 暫停：這一段馬上存檔送去轉錄，繼續時開新的一段
+    const seg = rec.seg; rec.seg = null; endSeg(seg); rec.acc = recTime(); rec.runAt = 0;
+  } else {
+    if (!rec.t0) { // 第一次開始：沒指定會議日期的話，會議時間從現在算
+      rec.t0 = Date.now();
+      if (rec.auto) { const t = rec.t0; patch('meetings', rec.mid, m => m.start = t).then(refreshHistory, () => {}); }
+    }
+    rec.runAt = Date.now(); rec.quiet = 0; rec.lastSound = Date.now(); rec.seg = newSeg();
+  }
+  recUi();
+}
+const REC = { idle: ['未開始', '開始錄音'], run: ['錄音中', '暫停'], pause: ['已暫停', '繼續錄音'] };
+function recUi() {
+  if (!rec) return;
+  const st = !rec.t0 ? 'idle' : rec.runAt ? 'run' : 'pause';
+  $('live').dataset.st = st; [$('recState').textContent, $('btnRec').textContent] = REC[st];
+  $('clockT').textContent = fmt(recTime());
+  render();
+}
+function endSeg(seg) { seg.dur = recTime() - seg.start; rec.saves.push(seg.saved); seg.r.stop(); }
 async function saveSeg(seg, blob) {
   if (seg.dur < 0.5) return;
   // 背景分頁的計時器會被降頻，取樣太少時不能判定為靜音
@@ -516,23 +568,27 @@ async function saveSeg(seg, blob) {
 function tick() {
   const { an, buf, seg } = rec; an.getFloatTimeDomainData(buf);
   let sum = 0; for (const v of buf) sum += v * v;
-  const rms = Math.sqrt(sum / buf.length), now = Date.now(), age = (now - rec.t0) / 1000 - seg.start;
+  const rms = Math.sqrt(sum / buf.length), now = Date.now(), t = recTime();
+  $('meter').firstChild.style.width = Math.min(100, rms * 500) + '%'; // 還沒開始也顯示，方便先試麥克風
+  $('clockT').textContent = fmt(t);
+  if (!seg) { $('liveMsg').textContent = rec.warn; return; }
+  const age = t - seg.start;
   seg.max = Math.max(seg.max, rms); seg.ticks++;
   rec.quiet = rms < 0.01 ? rec.quiet + 1 : 0;
   if (rms > 0.003) rec.lastSound = now;
-  $('clock').textContent = fmt((now - rec.t0) / 1000);
-  $('meter').firstChild.style.width = Math.min(100, rms * 500) + '%';
   $('liveMsg').textContent = rec.warn || (now - rec.lastSound > 30000 ? '超過 30 秒沒有聲音，請檢查麥克風' : '');
   // 盡量在停頓處切段，避免切斷句子；先開新段再停舊段，中間不漏錄
   if ((age > cfg.segSec * 0.9 && rec.quiet >= 2) || age > cfg.segSec * 1.1) { rec.seg = newSeg(); rec.quiet = 0; endSeg(seg); }
 }
 async function stopMeeting() {
   if (!rec || rec.stopping) return;
-  rec.stopping = true; $('btnStop').disabled = true; clearInterval(rec.timer);
-  endSeg(rec.seg); await Promise.all(rec.saves);
+  rec.stopping = true; $('btnStop').disabled = $('btnRec').disabled = true; clearInterval(rec.timer);
+  if (rec.seg) endSeg(rec.seg);
+  await Promise.all(rec.saves);
   rec.streams.forEach(s => s.getTracks().forEach(t => t.stop())); rec.ctx.close(); rec.lock?.release(); rec.release?.();
-  const mid = rec.mid, ms = Date.now() - rec.t0; rec = null; $('btnStop').disabled = false;
-  await patch('meetings', mid, m => m.ended = m.start + ms); // 開始時間可能是使用者指定的
+  const { mid, t0 } = rec, ms = Date.now() - t0; rec = null; $('btnStop').disabled = $('btnRec').disabled = false;
+  if (!t0) { await req(store('meetings', 'readwrite').delete(mid)); await show(null); return; } // 一次都沒錄就結束：不留空的會議
+  await patch('meetings', mid, m => m.ended = m.start + ms); // 結束時間含暫停；開始時間可能是使用者指定的
   render(); pump(); organize(mid);
 }
 async function wakeLock() { try { if (rec && document.visibilityState === 'visible') rec.lock = await navigator.wakeLock.request('screen'); } catch { /* 裝置不支援或省電模式，錄音不受影響 */ } }
@@ -543,8 +599,9 @@ window.addEventListener('beforeunload', e => { if (rec) e.preventDefault(); });
 const ext = b => b.type.includes('mp4') ? 'm4a' : 'webm';
 class ApiError extends Error { constructor(kind, msg, wait) { super(msg); this.kind = kind; this.wait = wait; } } // kind: key | wait | fatal
 // Groq 沒有把 retry-after 開放給瀏覽器讀，所以也解析錯誤訊息裡的「try again in 7m12.5s」
-function retrySeconds(res, msg) {
+function retrySeconds(res, msg, data) {
   const h = +res.headers.get('retry-after'); if (h) return h;
+  const d = parseFloat((data?.error?.details || []).find(x => x['@type']?.endsWith('RetryInfo'))?.retryDelay); if (d) return d; // Gemini
   const m = /(?:try again|retry) in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/i.exec(msg);
   return m && (m[1] || m[2] || m[3]) ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 60;
 }
@@ -555,19 +612,119 @@ async function call(name, url, init, timeout) {
   if (res.ok) return data;
   const msg = data.error?.message || `HTTP ${res.status}`;
   if (res.status === 401 || res.status === 403 || /API key not valid/i.test(msg)) throw new ApiError('key', `${name} 金鑰無效或沒有權限，請檢查金鑰設定`);
-  if (res.status === 429) throw Object.assign(new ApiError('wait', '額度用完', Math.ceil(retrySeconds(res, msg)) + 1), { quota: true });
+  if (res.status === 429) { const wait = Math.ceil(retrySeconds(res, msg, data)) + 1; noteHit(name, data, msg, wait); throw Object.assign(new ApiError('wait', '額度用完', wait), { quota: true }); }
   if (res.status >= 500 || res.status === 408) throw new ApiError('wait', `${name} 目前忙線（${res.status}）`, 20);
   throw new ApiError('fatal', msg.slice(0, 160));
 }
+/* ---------- 額度 ---------- */
+// Groq 和 Google 都沒讓網頁讀剩餘額度，所以本機記下每次用量，對照官方文件的上限估算；
+// 額度用完（429）時兩家會回報真正的上限和等待時間，就改用那些數字
+const STT = 'whisper-large-v3', CHAT = 'openai/gpt-oss-120b';
+const LIMITS = { [STT]: { ASH: 1800, ASD: 7200, RPD: 100 }, [CHAT]: { RPD: 100, TPD: 200000 } }; // Groq 免費方案（console.groq.com/docs/rate-limits）
+const loadJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const usageLog = () => loadJ('mn.usage', []).filter(u => Date.now() - u.t < 26 * 3600e3);
+function useApi(api, model, n) {
+  const list = usageLog(); list.push({ t: Date.now(), api, model, ...n }); localStorage.setItem('mn.usage', JSON.stringify(list)); showQuota();
+}
+function noteHit(name, data, msg, wait) {
+  let model = '', metric = '', limit = 0, used = 0;
+  if (name === 'Groq') { const x = /model `([^`]+)`[\s\S]*?\((RPM|RPD|TPM|TPD|ASH|ASD)\):\s*Limit (\d+), Used (\d+)/.exec(msg); if (x) { [, model, metric] = x; limit = +x[3]; used = +x[4]; } }
+  else {
+    const v = (data.error?.details || []).find(x => x['@type']?.endsWith('QuotaFailure'))?.violations?.[0], id = v?.quotaId || '';
+    if (v) { model = v.quotaDimensions?.model || ''; metric = /PerDay/.test(id) ? (/Token/.test(id) ? 'TPD' : 'RPD') : /Token/.test(id) ? 'TPM' : 'RPM'; limit = +v.quotaValue || 0; }
+  }
+  const lims = loadJ('mn.lims', {}), hits = loadJ('mn.hits', {});
+  if (model && limit) { (lims[model] ||= {})[metric] = limit; localStorage.setItem('mn.lims', JSON.stringify(lims)); }
+  hits[name] = { model, metric, limit, used, until: Date.now() + wait * 1000 }; localStorage.setItem('mn.hits', JSON.stringify(hits));
+  showQuota();
+}
+// Gemini 每天的次數在美國太平洋時間午夜重置
+const LA = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const laParts = t => Object.fromEntries(LA.formatToParts(t).map(p => [p.type, p.value]));
+const laDay = t => { const p = laParts(t); return p.year + p.month + p.day; };
+function nextLaMidnight(now = Date.now()) {
+  const p = laParts(now); let t = now - now % 1000 - ((+p.hour * 60 + +p.minute) * 60 + +p.second) * 1000 + 864e5;
+  const h = +laParts(t).hour; if (h) t += (h > 12 ? 24 - h : -h) * 3600e3; // 日光節約時間切換那天
+  return t;
+}
+const clockAt = t => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return (today ? '' : '明天 ') + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const inMin = t => { const m = Math.max(1, Math.ceil((t - Date.now()) / 60000)); return m < 60 ? `${m} 分鐘` : `${Math.floor(m / 60)} 小時 ${m % 60} 分`; };
+const mins = s => Math.round(s / 60);
+// 過去一段時間的用量（Groq 用「最近一小時、一天」計算，舊的用量過了時間就會釋放出來）
+function windowUse(log, ms, field) {
+  const now = Date.now(), w = log.filter(u => now - u.t < ms);
+  return { used: field ? w.reduce((a, u) => a + (u[field] || 0), 0) : w.length, free: w.length ? w[0].t + ms : 0 };
+}
+function quotaInfo() {
+  const now = Date.now(), log = usageLog(), lims = loadJ('mn.lims', {}), hits = loadJ('mn.hits', {});
+  const lim = m => ({ ...LIMITS[m], ...lims[m] }), hit = n => hits[n]?.until > now ? hits[n] : null;
+  const stt = log.filter(u => u.api === 'groq' && u.model === STT), L = lim(STT);
+  const hour = windowUse(stt, 3600e3, 'sec'), day = windowUse(stt, 864e5, 'sec'), reqs = windowUse(stt, 864e5);
+  const left = Math.max(0, Math.min(L.ASH - hour.used, L.ASD - day.used)); // 秒
+  const chat = log.filter(u => u.api === 'groq' && u.model === CHAT);
+  const today = laDay(now), gem = {};
+  for (const u of log) if (u.api === 'gemini' && laDay(u.t) === today) gem[u.model] = (gem[u.model] || 0) + 1;
+  return { L, hour, day, reqs, left, chat, CL: lim(CHAT), gem, lims, groqHit: hit('Groq'), gemHit: hit('Gemini'), reset: nextLaMidnight(now) };
+}
+function showQuota() {
+  const q = quotaInfo(), b = $('btnQuota'), gh = q.groqHit;
+  const sttOut = gh && (gh.model === STT || !gh.model);
+  b.textContent = !cfg.groq ? '額度' : sttOut ? `轉錄額度用完，${clockAt(gh.until)} 恢復` : `轉錄額度約剩 ${mins(q.left)} 分鐘`;
+  b.className = 'ghost' + (sttOut || q.gemHit ? ' out' : cfg.groq && q.left < 600 ? ' low' : '');
+  b.title = '估計值，點一下看 Groq 和 Gemini 的詳細用量和重置時間';
+  $('setupQuota').textContent = !cfg.groq ? '' : sttOut ? `　Groq 轉錄額度目前用完，約 ${clockAt(gh.until)} 恢復；先錄的會保存，恢復後自動轉錄。` : q.left < 3600 ? `　Groq 這 1 小時大約還能轉錄 ${mins(q.left)} 分鐘的錄音（估計），超過的部分會保存起來，額度恢復後自動轉錄。` : '';
+  if ($('quotaDlg').open) quotaBody(q);
+}
+function qRow(label, used, limit, unit, note, hitNote) {
+  const r = el('div', 'q'), pct = limit ? used / limit : 0;
+  if (limit) r.classList.add(hitNote || pct >= 1 ? 'out' : pct > 0.8 ? 'low' : 'ok');
+  r.append(el('b', '', label), el('span', '', limit ? `已用 ${used}／${limit} ${unit}` : `已用 ${used} ${unit}`));
+  if (limit) { const bar = el('i'), fill = el('i'); fill.style.width = Math.min(100, pct * 100) + '%'; bar.append(fill); r.append(bar); }
+  if (hitNote) r.append(el('small', 'hit', hitNote));
+  if (note) r.append(el('small', '', note));
+  return r;
+}
+function quotaBody(q) {
+  const box = $('quotaBody'), f = document.createDocumentFragment(), gh = q.groqHit, hitFor = m => gh && gh.model === m ? `Groq 回報額度用完${gh.limit ? `（上限 ${gh.limit}，已用 ${gh.used}）` : ''}，${clockAt(gh.until)} 可以再用` : '';
+  const back = w => w.free ? `最早 ${clockAt(w.free)} 開始釋放（估計）` : '';
+  f.append(el('h3', '', 'Groq 語音轉錄'));
+  if (!cfg.groq) f.append(el('p', 'hint', '尚未設定 Groq 金鑰'));
+  else {
+    f.append(el('p', 'hint', `這 1 小時大約還能轉錄 ${mins(q.left)} 分鐘的錄音（估計）`));
+    f.append(qRow('最近 1 小時', mins(q.hour.used), mins(q.L.ASH), '分鐘錄音', back(q.hour), hitFor(STT)),
+      qRow('最近 24 小時', mins(q.day.used), mins(q.L.ASD), '分鐘錄音', back(q.day)),
+      qRow('最近 24 小時請求', q.reqs.used, q.L.RPD, '次', '每段錄音（約 3 分鐘）算一次，不到 10 秒的錄音也算 10 秒'));
+    if (q.chat.length || !cfg.gemini) {
+      const r = windowUse(q.chat, 864e5), t = windowUse(q.chat, 864e5, 'tok');
+      f.append(el('h3', '', 'Groq 整理（沒有 Gemini 金鑰時使用）'),
+        qRow('最近 24 小時請求', r.used, q.CL.RPD, '次', back(r), hitFor(CHAT)),
+        qRow('最近 24 小時用量', t.used, q.CL.TPD, 'tokens'));
+    }
+    if (gh && !gh.model) f.append(el('p', 'status err', `Groq 回報額度用完，${clockAt(gh.until)} 可以再用`));
+  }
+  f.append(el('h3', '', 'Gemini 整理與分辨講者'));
+  if (!cfg.gemini) f.append(el('p', 'hint', '尚未設定 Gemini 金鑰，整理會改用 Groq'));
+  else {
+    const models = [...new Set([cfg.model, BACKUP, ...Object.keys(q.gem)])], hh = q.gemHit;
+    for (const m of models) f.append(qRow(m, q.gem[m] || 0, q.lims[m]?.RPD || 0, '次（今天）', q.lims[m]?.RPD ? 'Google 回報的每天上限' : '每天上限依帳號而定，Google 回報後會顯示在這裡', hh && hh.model === m ? `Google 回報額度用完${hh.limit ? `（${hh.metric === 'RPD' ? '每天' : '每分鐘'}上限 ${hh.limit}）` : ''}，${clockAt(hh.until)} 可以再用` : ''));
+    if (hh && !models.includes(hh.model)) f.append(el('p', 'status err', `Google 回報額度用完，${clockAt(hh.until)} 可以再用`));
+    f.append(el('p', 'hint', `每天的次數在 ${clockAt(q.reset)} 重置（美國太平洋時間午夜），還有 ${inMin(q.reset)}。`));
+  }
+  box.replaceChildren(f);
+}
+function openQuota() { quotaBody(quotaInfo()); $('quotaDlg').showModal(); }
+setInterval(showQuota, 5000);
+
 function whisperPrompt(m) { // Whisper 提示詞上限 224 tokens，取 120 字以內
   let s = ''; for (const w of [m.people, m.vocab].join('、').split(/[、,，\n]+/).map(x => x.trim()).filter(Boolean)) { if (s.length + w.length > 100) break; s += (s ? '、' : '') + w; }
   return '以下是繁體中文的會議錄音。' + (s ? `提到：${s}。` : '');
 }
 async function transcribe(seg, m) {
   const f = new FormData();
-  f.append('file', seg.blob, 'audio.' + ext(seg.blob)); f.append('model', 'whisper-large-v3'); f.append('language', 'zh');
+  f.append('file', seg.blob, 'audio.' + ext(seg.blob)); f.append('model', STT); f.append('language', 'zh');
   f.append('response_format', 'verbose_json'); f.append('prompt', whisperPrompt(m));
   const d = await call('Groq', 'https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + cfg.groq }, body: f }, 120000);
+  useApi('groq', STT, { sec: Math.max(10, d.duration || seg.dur) }); // Groq 每次至少算 10 秒
   // Whisper 官方的靜音判定：沒人說話時它會憑空生出字
   return (d.segments || []).filter(s => !(s.no_speech_prob > 0.6 && s.avg_logprob < -1) && s.text.trim()).map(s => ({ t: seg.start + s.start, e: seg.start + s.end, text: s.text.trim() }));
 }
@@ -612,6 +769,7 @@ async function askGemini(model, system, input, level, schema, timeout = 90000) {
   const body = { system_instruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: typeof input === 'string' ? [{ text: input }] : input }], generationConfig: { thinkingConfig: { thinkingLevel: level } } };
   if (schema) Object.assign(body.generationConfig, { responseMimeType: 'application/json', responseJsonSchema: schema });
   const d = await call('Gemini', `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': cfg.gemini, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, timeout);
+  useApi('gemini', model, { tok: d.usageMetadata?.totalTokenCount || 0 });
   const c = d.candidates?.[0], out = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('').trim();
   if (c?.finishReason !== 'STOP' || !out) throw new ApiError('fatal', `Gemini 沒有完整回覆（${c?.finishReason || d.promptFeedback?.blockReason || '無內容'}）`);
   return out;
@@ -622,7 +780,7 @@ const GROQ_MAX = 7800;
 const est = s => s.replace(/[\x20-\x7e]+/g, x => 'x'.repeat(Math.ceil(x.length / 3))).length; // 中文約 1 字 1 token
 const strict = schema => JSON.parse(JSON.stringify(schema), (k, v) => v?.type === 'object' ? { ...v, additionalProperties: false } : v);
 async function groq(system, text, effort, maxOut, schema) {
-  const body = { model: 'openai/gpt-oss-120b', messages: [{ role: 'system', content: system }, { role: 'user', content: text }], reasoning_effort: effort, temperature: 0.2,
+  const body = { model: CHAT, messages: [{ role: 'system', content: system }, { role: 'user', content: text }], reasoning_effort: effort, temperature: 0.2,
     max_completion_tokens: Math.max(1000, Math.min(maxOut, GROQ_MAX - est(system + text) - (schema ? 300 : 0))) };
   if (schema) body.response_format = { type: 'json_schema', json_schema: { name: 'result', strict: true, schema: strict(schema) } };
   let d;
@@ -632,6 +790,7 @@ async function groq(system, text, effort, maxOut, schema) {
     else if (e.quota) e.message = `Groq 額度用完，約 ${Math.ceil(e.wait / 60)} 分鐘後可再試`;
     throw e;
   }
+  useApi('groq', CHAT, { tok: d.usage?.total_tokens || 0 });
   const c = d.choices?.[0], out = (c?.message?.content || '').trim();
   if (c?.finish_reason !== 'stop' || !out) throw new ApiError('fatal', `Groq 沒有完整回覆（${c?.finish_reason || '無內容'}）`);
   if (!schema) return out;
@@ -952,11 +1111,12 @@ async function testKeys() {
 }
 function saveSettings() {
   for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
-  $('settings').close(); spkSetup(); sttMsg = null; wake(); Object.values(aiState).forEach(st => st.wake?.()); render(); pump(); if (viewId) organize(viewId);
+  $('settings').close(); spkSetup(); showQuota(); sttMsg = null; wake(); Object.values(aiState).forEach(st => st.wake?.()); render(); pump(); if (viewId) organize(viewId);
 }
 
 /* ---------- 事件與啟動 ---------- */
-$('btnStart').onclick = startMeeting; $('btnStop').onclick = stopMeeting; $('btnSettings').onclick = openSettings;
+$('btnStart').onclick = enterMeeting; $('btnStop').onclick = stopMeeting; $('btnRec').onclick = toggleRec;
+$('btnQuota').onclick = openQuota; $('quotaClose').onclick = () => $('quotaDlg').close(); $('btnSettings').onclick = openSettings;
 $('btnSave').onclick = saveSettings; $('btnCancel').onclick = () => $('settings').close(); $('btnTest').onclick = testKeys; $('kGemini').oninput = gemOpts;
 $('spkOk').onclick = applySpk; $('spkCancel').onclick = () => $('spkDlg').close(); $('spkPick').onchange = spkPickChange;
 $('fSpk').onchange = e => localStorage.setItem('mn.spk', e.target.checked ? '1' : '0');
@@ -981,7 +1141,7 @@ $('btnDelete').onclick = async () => {
   // 上次錄到一半就關掉的會議：補上結束時間，接著轉錄
   const held = new Set((await navigator.locks.query()).held.map(l => l.name));
   for (const m of await allMeetings()) if (!m.ended && !held.has('rec-' + m.id)) { const last = (await getSegs(m.id)).at(-1); await patch('meetings', m.id, x => x.ended = last ? m.start + (last.start + last.dur) * 1000 : m.start); }
-  await show(null); if (!cfg.groq) openSettings();
+  showQuota(); await show(null); if (!cfg.groq) openSettings();
   pump();
 })();
 </script>
