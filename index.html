@@ -32,9 +32,11 @@ button.danger { color:var(--ember); }
 input, select, textarea { display:block; width:100%; min-height:36px; margin-top:6px; padding:8px 12px; border:1px solid transparent; border-radius:18px; background:var(--canvas); font-weight:400; }
 input:focus, select:focus, textarea:focus { background:var(--paper); border-color:var(--gray); outline:0; }
 textarea { resize:vertical; min-height:60px; }
+input[type=datetime-local] { cursor:pointer; text-align:left; }
 select { appearance:none; padding-right:34px; text-overflow:ellipsis; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23737373' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 12px center; cursor:pointer; }
 label { display:block; margin-top:16px; font-weight:500; }
 label small, .hint { font-size:14px; font-weight:400; color:var(--gray); }
+.hint button { color:var(--ink); }
 a { color:var(--ink); text-underline-offset:3px; }
 
 header { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:12px 24px; background:var(--paper); border-bottom:1px solid var(--line); }
@@ -116,6 +118,7 @@ dialog label + .hint { margin-top:6px; }
 <main>
   <section id="setup" class="card">
     <h2>開始新會議</h2>
+    <label>會議日期 <small>自動帶入現在，點一下可以改</small><input id="fDate" type="datetime-local" max="9999-12-31T23:59"></label>
     <label>會議名稱<input id="fTitle" autocomplete="off"></label>
     <label>與會者 <small>填了人名比較不會聽錯，用頓號或逗號分隔</small><input id="fPeople" autocomplete="off"></label>
     <label>專有名詞 <small>案名、廠商、材料等，下次會自動帶入</small><textarea id="fVocab" rows="2"></textarea></label>
@@ -125,6 +128,8 @@ dialog label + .hint { margin-top:6px; }
         <option value="both">麥克風＋電腦聲音（線上會議）</option>
       </select>
     </label>
+    <label>麥克風裝置<select id="fMic"><option value="">系統預設麥克風</option></select></label>
+    <p id="micHint" class="hint" hidden><button id="btnMics" class="ghost">顯示所有麥克風</button> <span id="micMsg"></span></p>
     <p id="bothHint" class="hint" hidden>按下開始後會跳出分享視窗，請選擇畫面並打開「分享音訊」。建議戴耳機，避免聲音重複。</p>
     <div class="row" style="margin-top:18px"><button id="btnStart" class="primary">開始錄音</button><span id="setupMsg" class="status err" role="alert"></span></div>
   </section>
@@ -296,6 +301,7 @@ async function show(id) {
   viewId = id;
   $('setup').hidden = !!id; $('meeting').hidden = !id;
   await refreshHistory();
+  if (!id) { autoDate(); listMics(); }
   if (id) { await render(); organize(id); } // 上次沒整理完的會議，打開時接著做
 }
 async function render() {
@@ -386,6 +392,28 @@ function toBlocks(m) {
   return out;
 }
 
+/* ---------- 會議日期與麥克風清單 ---------- */
+let dateEdited = false; // 使用者沒改過，就一直跟著現在的時間走
+const localValue = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function autoDate() { if (!dateEdited) $('fDate').value = localValue(new Date()); }
+setInterval(autoDate, 10000);
+// 瀏覽器要先取得麥克風權限，才會給裝置名稱
+async function listMics() {
+  const list = (await navigator.mediaDevices?.enumerateDevices?.() || []).filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications');
+  const named = list.some(d => d.label), sel = $('fMic'), want = sel.value || localStorage.getItem('mn.mic') || '';
+  const name = d => d.label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)$/i, ''), def = list.find(d => d.deviceId === 'default');
+  sel.replaceChildren(new Option(named && def ? `系統預設：${name(def).replace(/^[^-]+ - /, '')}` : '系統預設麥克風', ''));
+  if (named) for (const d of list) if (d.deviceId && d !== def) sel.add(new Option(name(d), d.deviceId));
+  const lost = named && want && ![...sel.options].some(o => o.value === want);
+  sel.value = lost || !named ? '' : want;
+  $('btnMics').hidden = named; $('micHint').hidden = named && !lost;
+  $('micMsg').textContent = lost ? '上次選的麥克風沒有接上，已改用系統預設。' : named ? '' : '需要先允許使用麥克風';
+}
+async function askMics() {
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); await listMics(); }
+  catch (e) { $('micMsg').textContent = e.name === 'NotFoundError' ? '這台裝置沒有麥克風。' : '沒有取得麥克風權限，請在網址列左側的網站設定允許麥克風。'; }
+}
+
 /* ---------- 錄音 ---------- */
 const MIME = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => window.MediaRecorder?.isTypeSupported(t));
 async function startMeeting() {
@@ -399,12 +427,12 @@ async function startMeeting() {
       const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, systemAudio: 'include' }); streams.push(s);
       if (!s.getAudioTracks().length) throw new Error('沒有分享到聲音，請重新開始並打開「分享音訊」。');
     }
-    streams.push(await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
+    streams.push(await navigator.mediaDevices.getUserMedia({ audio: { ...($('fMic').value && { deviceId: { exact: $('fMic').value } }), echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
     const ctx = new AudioContext(), dest = ctx.createMediaStreamDestination(), an = ctx.createAnalyser(); an.fftSize = 8192;
     await ctx.resume();
     for (const s of streams) { const src = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())); src.connect(dest); src.connect(an); }
-    const now = new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0 };
-    localStorage.setItem('mn.vocab', m.vocab);
+    const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0 };
+    localStorage.setItem('mn.vocab', m.vocab); dateEdited = false;
     await req(store('meetings', 'readwrite').add(m));
     navigator.storage?.persist?.();
     rec = { mid: m.id, t0: Date.now(), streams, ctx, dest, an, buf: new Float32Array(an.fftSize), idx: 0, quiet: 0, lastSound: Date.now(), warn: '', saves: [] };
@@ -415,7 +443,7 @@ async function startMeeting() {
     await show(m.id);
   } catch (e) {
     streams.forEach(s => s.getTracks().forEach(t => t.stop()));
-    $('setupMsg').textContent = e.name === 'NotAllowedError' ? '沒有取得麥克風或分享權限，請允許後再試。' : e.name === 'NotFoundError' ? '找不到麥克風。' : e.message;
+    $('setupMsg').textContent = e.name === 'NotAllowedError' ? '沒有取得麥克風或分享權限，請允許後再試。' : e.name === 'NotFoundError' ? '找不到麥克風。' : e.name === 'OverconstrainedError' ? '選取的麥克風已經拔除，請重新選擇。' : e.message; listMics();
   } finally { $('btnStart').disabled = false; }
 }
 function newSeg() {
@@ -452,8 +480,8 @@ async function stopMeeting() {
   rec.stopping = true; $('btnStop').disabled = true; clearInterval(rec.timer);
   endSeg(rec.seg); await Promise.all(rec.saves);
   rec.streams.forEach(s => s.getTracks().forEach(t => t.stop())); rec.ctx.close(); rec.lock?.release(); rec.release?.();
-  const mid = rec.mid; rec = null; $('btnStop').disabled = false;
-  await patch('meetings', mid, m => m.ended = Date.now());
+  const mid = rec.mid, ms = Date.now() - rec.t0; rec = null; $('btnStop').disabled = false;
+  await patch('meetings', mid, m => m.ended = m.start + ms); // 開始時間可能是使用者指定的
   render(); pump(); organize(mid);
 }
 async function wakeLock() { try { if (rec && document.visibilityState === 'visible') rec.lock = await navigator.wakeLock.request('screen'); } catch { /* 裝置不支援或省電模式，錄音不受影響 */ } }
@@ -732,6 +760,10 @@ function saveSettings() {
 $('btnStart').onclick = startMeeting; $('btnStop').onclick = stopMeeting; $('btnSettings').onclick = openSettings;
 $('btnSave').onclick = saveSettings; $('btnCancel').onclick = () => $('settings').close(); $('btnTest').onclick = testKeys; $('kGemini').oninput = gemOpts;
 $('btnTxt').onclick = exportTxt; $('btnMd').onclick = exportMd; $('btnWord').onclick = exportWord; $('btnRedo').onclick = redo;
+$('fDate').oninput = () => { dateEdited = !!$('fDate').value; autoDate(); };
+$('fDate').onclick = e => { try { e.target.showPicker(); } catch { /* 不支援時用瀏覽器原本的操作 */ } };
+$('btnMics').onclick = askMics; $('fMic').onchange = e => { localStorage.setItem('mn.mic', e.target.value); listMics(); };
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (!viewId) listMics(); });
 $('btnNew').onclick = () => show(rec ? rec.mid : null);
 $('history').onchange = e => show(e.target.value || (rec ? rec.mid : null));
 $('fSource').onchange = e => $('bothHint').hidden = e.target.value !== 'both';
