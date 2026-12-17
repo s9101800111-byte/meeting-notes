@@ -78,8 +78,8 @@ body:has(#setup:not([hidden])) { background-image:url("data:image/svg+xml,%3Csvg
 .pane { display:flex; flex-direction:column; height:calc(100vh - 170px); min-height:420px; padding:0; overflow:hidden; }
 .pane > .head { padding:16px 20px 10px; border-bottom:1px solid var(--line); }
 .cols > :first-child > .head { background:var(--mint); } .cols > :last-child > .head { background:var(--blush); }
-.pane > .head button:not(.t, .who, .switch button) { background:var(--paper); border-color:transparent; }
-.pane > .head button:not(.t, .who, .switch button):hover:not(:disabled) { background:var(--canvas); }
+.pane > .head button:not(.t, .who, .primary, .switch button) { background:var(--paper); border-color:transparent; }
+.pane > .head button:not(.t, .who, .primary, .switch button):hover:not(:disabled) { background:var(--canvas); }
 .pane > .head .status:not(.err), .pane > .head .t { color:#594f48; }
 .pane > .head > .row:first-child { min-height:40px; }
 .pane > .body { flex:1; overflow:auto; padding:16px 20px 20px; line-height:1.7; overflow-wrap:anywhere; }
@@ -123,10 +123,18 @@ label.check input { display:inline; width:auto; min-height:0; margin:0; }
 #askBox label { margin:0; } #askBox .row { margin-top:8px; } #askMsg { flex:1 1 200px; line-height:1.5; min-height:0; }
 #out h4 { margin:24px 0 6px; padding-left:10px; border-left:4px solid var(--mustard); font-family:var(--serif); font-size:16px; line-height:1.5; font-weight:600; }
 #out h4:first-child { margin-top:0; }
+#out .info { display:grid; grid-template-columns:max-content 1fr; gap:4px 16px; margin:0; padding-bottom:16px; border-bottom:1px solid var(--line); }
+#out .info dt { color:var(--gray); }
+#out .info dd { margin:0; overflow-wrap:anywhere; }
 #out h5 { margin:12px 0 0; font-size:14px; font-weight:600; }
 .body p { margin:0; }
 #out ul { margin:4px 0; padding-left:20px; }
 #out li::marker { color:#c67b52; }
+#out .edit > label { display:block; margin:0 0 10px; }
+#out .edit .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 12px; }
+#out .edit textarea { min-height:38px; resize:vertical; field-sizing:content; line-height:1.6; }
+#out .erow { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 8px; padding:4px 0 10px; border-bottom:1px solid var(--line); margin-bottom:6px; }
+#out .etools { display:flex; flex-direction:column; align-items:flex-end; gap:6px; padding-top:12px; }
 #out .text { margin:0 0 14px; white-space:pre-wrap; }
 #out table { width:100%; border-collapse:collapse; }
 #out th, #out td { padding:8px 12px 8px 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
@@ -208,11 +216,13 @@ dialog label + .hint { margin-top:6px; }
       <label>音檔 <small>MP3、M4A、WAV、MP4 等</small><input id="fFile" type="file" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov"></label>
       <p class="hint">會在這台裝置上切成小段，再送到 Groq 轉文字；有勾「分辨講者」時，也會送給 Google。一個檔案最長約 90 分鐘，更長請先分成幾個檔案；超過 1 小時建議用電腦處理。會議日期會先帶入檔案的時間，請確認是否正確。</p>
     </div>
-    <label>會議日期 <small>自動帶入現在，點一下可以改</small><input id="fDate" type="datetime-local" max="9999-12-31T23:59"></label>
+    <label>會議日期時間 <small>自動帶入現在，點一下可以改</small><input id="fDate" type="datetime-local" max="9999-12-31T23:59"></label>
     <label>會議名稱<input id="fTitle" autocomplete="off"></label>
-    <label>與會者 <small>填了人名比較不會聽錯，用頓號或逗號分隔</small><input id="fPeople" autocomplete="off"></label>
+    <label>會議地點 <small>選填，會印在會議紀錄上</small><input id="fPlace" autocomplete="off"></label>
+    <label>主持人 <small>選填</small><input id="fHost" autocomplete="off"></label>
+    <label>與會人員 <small>填了人名比較不會聽錯，用頓號或逗號分隔</small><input id="fPeople" autocomplete="off"></label>
     <label>專有名詞 <small>案名、廠商、材料等，下次會自動帶入</small><textarea id="fVocab" rows="2"></textarea></label>
-    <label id="fSpkL" class="check" hidden><input id="fSpk" type="checkbox">分辨講者 <small>散會後改用 Gemini Transcribe 1 聽錄音，標出誰說的，並依與會者名單推測名字。最多 8 人，錄音也會送給 Google；每小時錄音約上傳 150 MB，手機建議連 Wi-Fi</small></label>
+    <label id="fSpkL" class="check" hidden><input id="fSpk" type="checkbox">分辨講者 <small>散會後改用 Gemini Transcribe 1 聽錄音，標出誰說的，並依與會人員名單推測名字。最多 8 人，錄音也會送給 Google；每小時錄音約上傳 150 MB，手機建議連 Wi-Fi</small></label>
     <div id="micBox">
     <label>錄音來源
       <select id="fSource">
@@ -250,8 +260,10 @@ dialog label + .hint { margin-top:6px; }
               <button data-mode="concise" title="只修錯字、去贅詞、補標點，不改語序">精簡</button>
               <button data-mode="active" title="合併重複的說法，依話題分段、列點">積極</button>
             </div>
+            <h3 id="editTitle" hidden>編輯重點彙整</h3>
             <span class="spacer"></span>
-            <button id="btnWord">Word</button><button id="btnMd">Markdown</button>
+            <button id="btnEditCancel" hidden>取消</button><button id="btnEditSave" class="primary" hidden>儲存</button>
+            <button id="btnEdit" hidden>編輯</button><button id="btnWord">Word</button><button id="btnMd">Markdown</button>
           </div>
           <div class="row"><span id="aiStatus" class="status" role="status"></span><button id="btnRedo" class="t">重新整理</button></div>
         </div>
@@ -299,7 +311,7 @@ dialog label + .hint { margin-top:6px; }
 <dialog id="spkDlg">
   <h2 id="spkTitle">改講者名字</h2>
   <label id="spkPickL">改成誰<select id="spkPick"></select></label>
-  <label id="spkNameL">名字 <small>可以從與會者挑，也可以自己打</small><input id="spkName" list="spkPeople" autocomplete="off"></label>
+  <label id="spkNameL">名字 <small>可以從與會人員挑，也可以自己打</small><input id="spkName" list="spkPeople" autocomplete="off"></label>
   <datalist id="spkPeople"></datalist>
   <div id="spkScope" role="radiogroup" aria-label="套用範圍">
     <label class="check"><input type="radio" name="spkAll" value="1"><span id="spkAllText"></span></label>
@@ -333,7 +345,8 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const pad = n => String(n).padStart(2, '0');
 const fmt = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600); return (h ? h + ':' : '') + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60); };
-const parseTime = t => /^\d+(:\d{1,2}){1,2}$/.test(t) ? t.split(':').reduce((a, b) => a * 60 + +b, 0) : null;
+// AI 抄時間時可能帶括號、全形冒號或寫成一段範圍，取第一個時間
+const parseTime = t => { const x = String(t ?? '').replace(/：/g, ':').match(/\d+(:\d{1,2}){1,2}/); return x ? x[0].split(':').reduce((a, b) => a * 60 + +b, 0) : null; };
 const LITE = 'gemini-3.5-flash-lite', BEST = 'gemini-4-hydrogen';
 const cfg = {
   get groq() { return localStorage.getItem('mn.groq') || ''; },
@@ -403,7 +416,7 @@ minutes: `你是會議紀錄整理員。<transcript> 標籤內是語音辨識產
 3. 期限照對話內容填；說「下週三」這類相對日期時，保留原說法並用會議日期換算，例如「下週三（12/23）」。沒提到就填空字串
 4. 數字、金額、尺寸、日期照逐字稿寫，不要換算或四捨五入
 5. 依前後文與提供的專有名詞修正同音錯字，不確定就保留原文
-6. time 填該事項在逐字稿中最相關那一行的時間，格式照抄
+6. time 填該事項在逐字稿中最相關那一行開頭的時間，只寫時間、不含括號，例如 06:18。每一項都要填
 7. 使用繁體中文 zh-TW，語句簡潔`,
 };
 const str = { type: 'string' }, obj = p => ({ type: 'object', properties: p, required: Object.keys(p) }), arr = items => ({ type: 'array', items });
@@ -443,6 +456,7 @@ async function refreshHistory() {
   sel.value = viewId || '';
 }
 async function show(id) {
+  if (edit && id !== edit.mid) { if (edit.dirty && !confirm('編輯的內容還沒儲存，離開就會不見。要離開嗎？')) return refreshHistory(); edit = null; }
   if (id !== viewId) { audio.pause(); playKey = null; $('ask').value = ''; }
   viewId = id;
   $('setup').hidden = !!id; $('meeting').hidden = !id;
@@ -457,7 +471,7 @@ async function render() {
   const recording = rec?.mid === id;
   $('mTitle').textContent = m.title;
   $('live').hidden = $('btnStop').hidden = $('btnRec').hidden = !recording; $('bar').classList.toggle('on', recording);
-  $('btnDelete').hidden = recording;
+  $('btnDelete').hidden = recording || edit?.mid === id;
   renderTranscript(m, segs, recording); renderSpk(m, segs, recording);
   const waiting = segs.filter(s => s.status === 'pending').length, failed = segs.filter(s => s.status === 'failed').length;
   const st = $('sttStatus');
@@ -516,11 +530,16 @@ function renderOut(m, segs, recording) {
   const blocks = toBlocks(m), used = mode === 'minutes' ? m.minutes?.used || 0 : (m.clean?.[mode] || []).reduce((n, c) => n + c.idxs.length, 0);
   const st = $('aiStatus'), backup = mode === 'minutes' ? m.minutes?.backup : (m.clean?.[mode] || []).some(c => c.backup); st.className = 'status' + (state.err && !state.soft ? ' err' : '');
   st.textContent = !cfg.ai ? '尚未設定金鑰' : state.busy ? busyText(state) : state.err ? state.err : recording ? (blocks.length ? `草稿（前 ${used} 段），散會後會自動重新整理` : '散會後自動整理') : segs.some(s => s.status === 'pending') ? '等逐字稿全部轉完後整理' : blocks.length ? (m.old?.[mode] ? '逐字稿換過版本，按「重新整理」才會用上' : used < done ? `已整理 ${used}／${done} 段` : (backup ? '主模型忙線或額度用完，由備援模型整理，請仔細核對' : '整理完成，請核對後再發送')) : '';
-  renderAsk(m, segs, recording, state);
+  const editing = edit?.mid === m.id; renderAsk(m, segs, recording, state);
+  for (const k of ['modes', 'btnWord', 'btnMd']) $(k).hidden = editing;
+  for (const k of ['editTitle', 'btnEditCancel', 'btnEditSave']) $(k).hidden = !editing;
+  $('btnEdit').hidden = editing || mode !== 'minutes' || !blocks.length || recording; $('btnEdit').disabled = !!state.busy || !!askState[m.id]?.busy;
+  if (editing) { $('btnRedo').hidden = $('askBox').hidden = true; st.className = 'status' + (edit.err ? ' err' : ''); st.textContent = edit.err || '改完按「儲存」。點時間可以對照逐字稿'; return; } // 不重畫，免得蓋掉正在輸入的內容
   $('btnRedo').hidden = !done || (state.busy && !state.retryAt) || !cfg.ai || (mode === 'minutes' && askState[m.id]?.busy); $('btnRedo').textContent = state.retryAt ? '立即重試' : recording ? '現在整理' : '重新整理';
   $('btnWord').disabled = $('btnMd').disabled = !blocks.length;
   $('btnTxt').disabled = !done;
-  const frag = document.createDocumentFragment(), withTime = (n, t) => { if (parseTime(t) != null) { const b = el('button', 't', t); b.onclick = () => jump(t); n.append(' ', b); } return n; };
+  const frag = document.createDocumentFragment(), withTime = (n, t) => { if (parseTime(t) != null) { const b = el('button', 't', fmt(parseTime(t))); b.title = '跳到逐字稿的這一行'; b.onclick = () => jump(t); n.append(' ', b); } return n; };
+  if (mode === 'minutes' && blocks.length) { const dl = el('dl', 'info'); for (const [k, v] of info(m)) dl.append(el('dt', '', k), el('dd', '', v)); frag.append(dl); }
   let ul;
   for (const b of blocks) {
     if (b.k !== 'li') ul = null;
@@ -596,9 +615,9 @@ async function enterMeeting() {
     await ctx.resume();
     const plug = s => { const src = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())); src.connect(dest); src.connect(an); return src; }, srcs = streams.map(plug);
     const who = streams.length > 1 ? watchWho(ctx, srcs.at(-1), srcs[0]) : null;
-    const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0, diarize: !!cfg.gemini && $('fSpk').checked };
+    const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, place: $('fPlace').value.trim(), host: $('fHost').value.trim(), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0, diarize: !!cfg.gemini && $('fSpk').checked };
     localStorage.setItem('mn.vocab', m.vocab); const auto = !dateEdited; dateEdited = false;
-    await req(store('meetings', 'readwrite').add(m));
+    await req(store('meetings', 'readwrite').add(m)); clearInfo();
     navigator.storage?.persist?.();
     // t0：第一次按「開始錄音」的時間；acc：之前各段實際錄到的秒數；runAt：這次開始錄的時間，暫停中是 0
     rec = { mid: m.id, t0: 0, acc: 0, runAt: 0, seg: null, auto, display: streams.filter(s => s !== mic), mic, micSrc: srcs.at(-1), plug, lastNow: Date.now(), lastCtx: ctx.currentTime, gap: null, ctx, dest, an, buf: new Float32Array(an.fftSize), idx: 0, quiet: 0, lastSound: Date.now(), warn: '', saves: [], who };
@@ -612,6 +631,7 @@ async function enterMeeting() {
     $('setupMsg').textContent = e.name === 'NotAllowedError' ? '沒有取得麥克風或分享權限，請允許後再試。' : e.name === 'NotFoundError' ? '找不到麥克風。' : e.name === 'OverconstrainedError' ? '選取的麥克風已經拔除，請重新選擇。' : e.message; listMics();
   } finally { $('btnStart').disabled = false; }
 }
+const clearInfo = () => { for (const k of ['fTitle', 'fPlace', 'fHost', 'fPeople']) $(k).value = ''; }; // 會議建立後清空，免得印到下一場
 /* ---------- 上傳音檔 ---------- */
 function sourceUi() {
   for (const b of $('srcTabs').children) b.setAttribute('aria-pressed', (b.dataset.src === 'file') === fileMode);
@@ -630,7 +650,7 @@ async function importFile() {
   try {
     let a; try { a = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('讀不到這個檔案的聲音。可能是格式不支援、檔案損壞，或超過約 90 分鐘。請轉成 MP3，或分成較短的檔案再試。'); }
     const ch = Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)), R = 16000, start = new Date($('fDate').value || file.lastModified).getTime();
-    const m = { id: crypto.randomUUID(), start, ended: start + a.duration * 1000, title: $('fTitle').value.trim() || file.name.replace(/\.[^.]+$/, ''), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), diarize: !!cfg.gemini && $('fSpk').checked };
+    const m = { id: crypto.randomUUID(), start, ended: start + a.duration * 1000, title: $('fTitle').value.trim() || file.name.replace(/\.[^.]+$/, ''), place: $('fPlace').value.trim(), host: $('fHost').value.trim(), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), diarize: !!cfg.gemini && $('fSpk').checked };
     const loud = (from, n) => { let x = 0; for (const c of ch) for (let i = from; i < from + n; i++) x += c[i] * c[i]; return Math.sqrt(x / n / ch.length); };
     const segs = [], step = R / 10;
     for (let from = 0; from < a.length;) {
@@ -646,7 +666,7 @@ async function importFile() {
     // 會議和所有段落一次寫入：中途失敗就什麼都不留
     await new Promise((ok, no) => { const tx = db.transaction(['meetings', 'segs'], 'readwrite'); tx.objectStore('meetings').add(m); for (const s of segs) tx.objectStore('segs').add(s); tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error?.name === 'QuotaExceededError' ? new Error('瀏覽器空間不足，存不下這個音檔。請先匯出並刪除舊的會議再試。') : tx.error); });
     navigator.storage?.persist?.(); localStorage.setItem('mn.vocab', m.vocab);
-    dateFile = dateEdited = false; $('fFile').value = ''; say('');
+    dateFile = dateEdited = false; $('fFile').value = ''; clearInfo(); say('');
     if (viewId) await refreshHistory(); else await show(m.id); // 等待時已經打開別場會議，就不要跳走
     pump();
   } catch (e) { say(e.message, true); }
@@ -782,7 +802,7 @@ document.addEventListener('visibilitychange', () => {
   // 手機切走後網頁可能直接被系統關掉，先把目前這段存起來
   if (document.hidden && rec && !rec.stopping && matchMedia('(pointer:coarse)').matches && rec.seg && recTime() - rec.seg.start > 3) rollSeg();
 });
-window.addEventListener('beforeunload', e => { if (rec) e.preventDefault(); });
+window.addEventListener('beforeunload', e => { if (rec || edit?.dirty) e.preventDefault(); });
 
 /* ---------- Groq 轉錄 ---------- */
 const ext = b => b.type.includes('wav') ? 'wav' : b.type.includes('mp4') ? 'm4a' : 'webm';
@@ -905,7 +925,7 @@ function openQuota() { quotaBody(quotaInfo()); $('quotaDlg').showModal(); }
 setInterval(showQuota, 5000);
 
 function whisperPrompt(m) { // Whisper 提示詞上限 224 tokens，取 120 字以內
-  let s = ''; for (const w of [m.people, m.vocab].join('、').split(/[、,，\n]+/).map(x => x.trim()).filter(Boolean)) { if (s.length + w.length > 100) break; s += (s ? '、' : '') + w; }
+  let s = ''; for (const w of [m.host, m.people, m.vocab].join('、').split(/[、,，\n]+/).map(x => x.trim()).filter(Boolean)) { if (s.length + w.length > 100) break; s += (s ? '、' : '') + w; }
   return '以下是繁體中文的會議錄音。' + (s ? `提到：${s}。` : '');
 }
 // 沒人說話時 Whisper 會憑空生出字（111、222、謝謝觀看），而且它回報的分數是約 30 秒共用一組，混在有人說話的段落裡就擋不掉，
@@ -1045,7 +1065,7 @@ async function mergeParts(list) {
   return { summary: r.summary, topics: [...topics].map(([title, points]) => ({ title, points })), decisions: keep('decisions'), actions: keep('actions'), open: keep('open') };
 }
 
-const terms = m => [m.people && '與會者：' + m.people, m.vocab && '專有名詞：' + m.vocab].filter(Boolean).join('\n');
+const terms = m => [m.host && '主持人：' + m.host, m.people && '與會者：' + m.people, m.vocab && '專有名詞：' + m.vocab].filter(Boolean).join('\n');
 // 停頓超過 1.5 秒就換段，給「逐段校對」用
 const paragraphs = lines => lines.reduce((s, l, i) => s + (i ? (l.t - lines[i - 1].e > 1.5 ? '\n' : ' ') : '') + l.text, '');
 
@@ -1125,7 +1145,7 @@ const ASK_PROMPT = `你是會議紀錄編輯。使用者看完會議紀錄後提
 1. 只改使用者要求的地方，其他不要順手改
 2. 增加的內容只能來自逐字稿，或使用者在要求中直接提供的資訊。找不到就不要加，並在 reply 說明
 3. 數字、金額、尺寸、日期照原文寫；負責人和期限沒有依據就填空字串
-4. time 填逐字稿中最相關那一行的時間，格式照抄；逐字稿沒有的填空字串
+4. time 填逐字稿中最相關那一行開頭的時間，只寫時間、不含括號，例如 06:18；逐字稿沒有的填空字串
 5. 使用繁體中文 zh-TW，語句簡潔；使用者指定其他語言時照要求`;
 const ASK_SCHEMA = obj({ changed: arr(str), ...MINUTES_SCHEMA.properties, reply: str });
 const askState = {}; // mid -> { busy, since, retryAt, err }
@@ -1190,6 +1210,60 @@ async function refine() {
   } catch (e) { st.err = e.message === '額度用完' ? `${cfg.ai} 額度用完，請晚點再試` : e.message + (/完整回覆/.test(e.message) ? '。請一次只改一個部分再試' : ''); }
   finally { st.busy = false; st.retryAt = 0; render(); }
 }
+/* ---------- 手動編輯重點彙整 ---------- */
+let edit = null; // { mid, was, start, dirty, err }：正在編輯的會議
+async function openEdit() {
+  const m = await getMeeting(viewId), d = m?.minutes?.data; if (!d) return;
+  const form = el('div', 'edit'), dirty = () => edit.dirty = true;
+  const input = (k, v, name, tag = 'input') => { const n = el(tag); n.dataset.k = k; n.value = v || ''; n.setAttribute('aria-label', name); if (tag === 'textarea') n.rows = Math.min(8, Math.max(1, Math.ceil(n.value.length / 38), n.value.split('\n').length)); return n; };
+  const field = (name, n) => { const l = el('label', '', name); l.append(n); return l; };
+  const FIELDS = {
+    decisions: x => [input('text', x.text, '決議事項', 'textarea')],
+    open: x => [input('text', x.text, '未決事項', 'textarea')],
+    actions: x => { const two = el('div', 'two'); two.append(field('負責人', input('owner', x.owner, '負責人')), field('期限', input('due', x.due, '期限'))); return [input('task', x.task, '待辦事項', 'textarea'), two]; },
+    topics: x => [input('title', x.title, '討論主題'), input('points', (x.points || []).join('\n'), '討論重點，一行一點', 'textarea')],
+  };
+  const row = (kind, x) => {
+    const n = el('div', 'erow'), main = el('div'), tools = el('div', 'etools'), del = el('button', 't', '刪除'), sec = parseTime(x.time);
+    n.dataset.kind = kind; n.dataset.time = x.time || ''; main.append(...FIELDS[kind](x));
+    if (sec != null) { const b = el('button', 't', fmt(sec)); b.onclick = () => jump(x.time); tools.append(b); }
+    del.onclick = () => { n.remove(); dirty(); }; tools.append(del); n.append(main, tools); return n;
+  };
+  const two = el('div', 'two'), start = input('start', localValue(new Date(m.start)), '會議時間'); start.type = 'datetime-local'; start.max = '9999-12-31T23:59';
+  two.append(field('會議名稱', input('title', m.title, '會議名稱')), field('會議時間', start), field('會議地點', input('place', m.place, '會議地點')), field('主持人', input('host', m.host, '主持人')));
+  const head = el('div'); head.dataset.kind = 'info'; head.append(two, field('與會人員', input('people', m.people, '與會人員'))); form.append(head);
+  const sum = el('div'); sum.dataset.kind = 'summary'; sum.append(input('summary', d.summary, '摘要', 'textarea')); form.append(el('h4', '', '摘要'), sum);
+  for (const kind of ['decisions', 'actions', 'open', 'topics']) {
+    const list = el('div'), add = el('button', '', '＋ 新增' + PARTS[kind]); list.append(...d[kind].map(x => row(kind, x)));
+    add.onclick = () => { const n = row(kind, {}); list.append(n); n.querySelector('[data-k]').focus(); dirty(); };
+    form.append(el('h4', '', PARTS[kind]), list, add);
+  }
+  form.oninput = dirty;
+  edit = { mid: m.id, was: JSON.stringify(d), start: start.value, dirty: false, err: '' };
+  $('out').replaceChildren(form); $('out').scrollTop = 0; render();
+}
+async function saveEdit() {
+  const e = edit, read = kind => [...$('out').querySelectorAll(`[data-kind=${kind}]`)].map(n => ({ ...Object.fromEntries([...n.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.value.trim()])), time: n.dataset.time }));
+  const [head] = read('info'), old = JSON.parse(e.was), timed = k => read(k).filter(x => x.text).map(x => ({ text: x.text, time: x.time }));
+  const data = { ...old, summary: read('summary')[0].summary, decisions: timed('decisions'), open: timed('open'),
+    actions: read('actions').filter(x => x.task || x.owner || x.due).map(({ task, owner, due, time }) => ({ task, owner, due, time })),
+    topics: read('topics').map(x => ({ title: x.title, points: x.points.split('\n').map(p => p.trim()).filter(Boolean) })).filter(x => x.title || x.points.length) };
+  const diff = Object.keys(PARTS).filter(k => JSON.stringify(data[k]) !== JSON.stringify(old[k]));
+  $('btnEditSave').disabled = true;
+  try {
+    await patch('meetings', e.mid, x => {
+      for (const k of ['place', 'host', 'people']) x[k] = head[k];
+      if (head.title) x.title = head.title;
+      if (head.start && head.start !== e.start) { const t = new Date(head.start).getTime(); if (x.ended) x.ended += t - x.start; x.start = t; }
+      if (!diff.length) return;
+      x.minutes.hist = [...(x.minutes.hist || []), { data: x.minutes.data, note: x.minutes.note || '' }].slice(-10); // 和「想怎麼改？」共用復原
+      x.minutes.data = data; x.minutes.note = '已手動修改：' + diff.map(k => PARTS[k]).join('、') + '。';
+    });
+    edit = null; await refreshHistory();
+  } catch (x) { e.err = '沒有存成功：' + x.message; }
+  finally { $('btnEditSave').disabled = false; }
+  render();
+}
 async function undoAsk() {
   const mid = viewId; (askState[mid] ||= {}).err = '';
   await patch('meetings', mid, m => { const h = m.minutes?.hist?.pop(); if (h) { m.minutes.data = h.data; m.minutes.note = '已復原上一次修改。'; } });
@@ -1219,7 +1293,7 @@ const spkIds = segs => [...new Set(usable(segs).flatMap(s => s.lines.map(l => l.
 const hasSpk = segs => segs.some(s => s.spk);
 const lineText = (m, l) => `[${fmt(l.t)}] ${l.s ? spkName(m, l.s) + '：' : ''}${l.text}`;
 const minutesPrompt = ok => PROMPTS.minutes + (hasSpk(ok) ? SPK_NOTE : '');
-const people = m => (m.people || '').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean);
+const people = m => [...new Set([m.host, m.people].join('、').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean))];
 const letter = n => n < 26 ? String.fromCharCode(65 + n) : letter(Math.floor(n / 26) - 1) + letter(n % 26);
 const nextId = ids => { for (let i = 0; ; i++) if (!ids.includes(letter(i))) return letter(i); };
 const b64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
@@ -1273,7 +1347,7 @@ async function hear(blob, m) {
     });
   });
 }
-const wordsOf = m => [m.people, m.vocab].join('、').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean);
+const wordsOf = m => [m.host, m.people, m.vocab].join('、').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean);
 const rawText = words => toTW(words.reduce((s, w) => s + (/[a-z\d]$/i.test(s) && /^[a-z\d]/i.test(w.raw) ? ' ' : '') + w.raw, '').trim());
 // 一批最多 13 分鐘
 function nextBatch(todo) { const batch = []; let dur = 0; for (const s of todo) { if (batch.length && dur + s.dur > SPK_SEC) break; batch.push(s); dur += s.dur; } return batch; }
@@ -1685,7 +1759,12 @@ async function download(data, name) {
   const a = el('a'), u = URL.createObjectURL(blob); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
 const MODE_NAME = { minutes: '會議紀錄', concise: '精簡稿', active: '積極稿' };
 const lostText = m => '麥克風中斷，漏錄：' + m.lost.map(g => `${fmt(g.t)} 起約 ${g.sec < 60 ? Math.round(g.sec) + ' 秒' : Math.round(g.sec / 60) + ' 分鐘'}`).join('、');
-function heading(m) { const a = new Date(m.start), b = m.ended ? new Date(m.ended) : null, hm = d => pad(d.getHours()) + ':' + pad(d.getMinutes()); return [`時間：${a.getFullYear()}/${a.getMonth() + 1}/${a.getDate()} ${hm(a)}${b ? '－' + hm(b) : ''}`, ...(m.people ? ['與會者：' + m.people] : []), ...(m.lost ? [lostText(m)] : [])]; }
+// 會議資料由程式填入，不經過 AI；沒填的留白
+function info(m) {
+  const a = new Date(m.start), b = m.ended ? new Date(m.ended) : null, hm = d => pad(d.getHours()) + ':' + pad(d.getMinutes());
+  return [['會議時間', `${a.getFullYear()}/${a.getMonth() + 1}/${a.getDate()} ${hm(a)}${b ? '－' + hm(b) : ''}`], ['會議地點', m.place || ''], ['主持人', m.host || ''], ['與會人員', m.people || '']];
+}
+const heading = m => [...info(m).map(([k, v]) => `${k}：${v}`), ...(m.lost ? [lostText(m)] : [])];
 const fileName = (m, kind, x) => { const d = new Date(m.start); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${m.title}_${kind}.${x}`; };
 async function exportMd() {
   const m = await getMeeting(viewId), cell = s => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -1775,6 +1854,7 @@ $('fSource').onchange = sourceUi;
 $('srcTabs').onclick = e => { const b = e.target.closest('button'); if (!b || (b.dataset.src === 'file') === fileMode) return; fileMode = !fileMode; if (dateFile) dateFile = dateEdited = false; $('fFile').value = ''; sourceUi(); autoDate(); };
 $('fFile').onchange = e => { const f = e.target.files[0]; $('setupMsg').textContent = ''; if (f && (!dateEdited || dateFile)) { $('fDate').value = localValue(new Date(f.lastModified)); dateFile = dateEdited = true; } };
 $('modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.mode; localStorage.setItem('mn.mode', mode); render(); organize(viewId); };
+$('btnEdit').onclick = openEdit; $('btnEditSave').onclick = saveEdit; $('btnEditCancel').onclick = () => { if (edit.dirty && !confirm('放棄這次的修改？')) return; edit = null; render(); };
 $('btnAsk').onclick = refine; $('btnUndo').onclick = undoAsk;
 $('btnDelete').onclick = async () => {
   const id = viewId; if (!confirm('刪除這場會議的錄音、逐字稿和整理結果？刪除後無法復原。')) return;
