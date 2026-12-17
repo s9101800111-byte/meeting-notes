@@ -130,11 +130,19 @@ label.check input { display:inline; width:auto; min-height:0; margin:0; }
 .body p { margin:0; }
 #out ul { margin:4px 0; padding-left:20px; }
 #out li::marker { color:#c67b52; }
-#out .edit > label { display:block; margin:0 0 10px; }
-#out .edit .two { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:0 12px; }
-#out .edit textarea { min-height:38px; resize:vertical; field-sizing:content; line-height:1.6; }
-#out .erow { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 8px; padding:4px 0 10px; border-bottom:1px solid var(--line); margin-bottom:6px; }
-#out .etools { display:flex; flex-direction:column; align-items:flex-end; gap:6px; padding-top:12px; }
+#out .edit .info { align-items:center; gap:6px 12px; }
+#out .edit .info input { margin:0; min-height:34px; padding:5px 12px; }
+#out .edit [contenteditable] { position:relative; border-radius:12px; background:var(--canvas); outline:1px solid transparent; min-height:1.7em; }
+#out .edit [contenteditable]:focus { background:var(--paper); outline-color:var(--sage); }
+#out .edit [data-ph][data-empty]::before { content:attr(data-ph); position:absolute; color:var(--gray); pointer-events:none; }
+#out .edit p[contenteditable] { margin:0; padding:8px 14px; }
+#out .edit ul[contenteditable] { padding:8px 66px 8px 30px; }
+#out .edit li { position:relative; padding:2px 0; }
+#out .edit li[data-time]::after { content:attr(data-time); position:absolute; right:-56px; top:2px; color:var(--gray); text-decoration:underline; text-underline-offset:3px; font-variant-numeric:tabular-nums; cursor:pointer; }
+#out .edit h5[contenteditable] { padding:4px 14px; margin-top:14px; margin-bottom:4px; }
+#out .edit table { table-layout:fixed; } #out .edit th:nth-child(1) { width:50%; } #out .edit th:last-child { width:44px; }
+#out .edit td { padding:4px 8px 4px 0; vertical-align:middle; } #out .edit td > div { padding:5px 10px; }
+#out .edit .add { margin-top:6px; }
 #out .text { margin:0 0 14px; white-space:pre-wrap; }
 #out table { width:100%; border-collapse:collapse; }
 #out th, #out td { padding:8px 12px 8px 0; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
@@ -405,7 +413,7 @@ minutes: `你是會議紀錄整理員。<transcript> 標籤內是語音辨識產
 
 依逐字稿整理出：
 - summary：整場會議的摘要，2 到 4 句
-- topics：各討論主題與重點
+- topics：各討論主題與重點。points 的 text 寫重點內容
 - decisions：已明確定案的事項。只是提議、還在討論的不算
 - actions：待辦事項。owner 填負責人、due 填期限
 - open：尚未定案、需要再確認的事項
@@ -420,7 +428,7 @@ minutes: `你是會議紀錄整理員。<transcript> 標籤內是語音辨識產
 7. 使用繁體中文 zh-TW，語句簡潔`,
 };
 const str = { type: 'string' }, obj = p => ({ type: 'object', properties: p, required: Object.keys(p) }), arr = items => ({ type: 'array', items });
-const MINUTES_SCHEMA = obj({ summary: str, topics: arr(obj({ title: str, points: arr(str) })), decisions: arr(obj({ text: str, time: str })), actions: arr(obj({ task: str, owner: str, due: str, time: str })), open: arr(obj({ text: str, time: str })) });
+const MINUTES_SCHEMA = obj({ summary: str, topics: arr(obj({ title: str, points: arr(obj({ text: str, time: str })) })), decisions: arr(obj({ text: str, time: str })), actions: arr(obj({ task: str, owner: str, due: str, time: str })), open: arr(obj({ text: str, time: str })) });
 
 /* ---------- 本機資料庫：meetings / segs ---------- */
 let db;
@@ -552,6 +560,7 @@ function renderOut(m, segs, recording) {
   if (!blocks.length) frag.append(el('p', 'hint', !done && !recording && segs.length && segs.every(s => s.status === 'done') ? '沒有可整理的內容。' : recording ? `結束會議後，${cfg.ai || 'AI'} 會自動整理。` : done ? '整理結果會出現在這裡。' : '轉錄出文字後，整理結果會出現在這裡。'));
   box.replaceChildren(frag);
 }
+const point = p => typeof p === 'string' ? { text: p, time: '' } : p; // 以前整理的討論重點只有文字，沒有時間
 // 畫面、Word、Markdown 共用的內容結構
 function toBlocks(m) {
   if (mode !== 'minutes') return (m.clean?.[mode] || []).map(c => ({ k: 'p', text: c.text, flag: c.flag }));
@@ -561,7 +570,7 @@ function toBlocks(m) {
   out.push({ k: 'h1', text: '決議事項' }); d.decisions.length ? d.decisions.forEach(x => out.push({ k: 'li', text: x.text, time: x.time })) : none();
   out.push({ k: 'h1', text: '待辦事項' }); d.actions.length ? out.push({ k: 'table', head: ['事項', '負責人', '期限'], rows: d.actions.map(x => ({ cells: [x.task, x.owner || '未指定', x.due || '未指定'], time: x.time })) }) : none();
   out.push({ k: 'h1', text: '未決事項' }); d.open.length ? d.open.forEach(x => out.push({ k: 'li', text: x.text, time: x.time })) : none();
-  out.push({ k: 'h1', text: '討論內容' }); d.topics.length ? d.topics.forEach(t => { out.push({ k: 'h2', text: t.title }); t.points.forEach(p => out.push({ k: 'li', text: p })); }) : none();
+  out.push({ k: 'h1', text: '討論內容' }); d.topics.length ? d.topics.forEach(t => { out.push({ k: 'h2', text: t.title }); t.points.forEach(p => out.push({ k: 'li', ...point(p) })); }) : none();
   return out;
 }
 
@@ -1212,43 +1221,62 @@ async function refine() {
 }
 /* ---------- 手動編輯重點彙整 ---------- */
 let edit = null; // { mid, was, start, dirty, err }：正在編輯的會議
+const plain = n => n.textContent.replace(/\u00a0/g, ' ').trim();
 async function openEdit() {
   const m = await getMeeting(viewId), d = m?.minutes?.data; if (!d) return;
-  const form = el('div', 'edit'), dirty = () => edit.dirty = true;
-  const input = (k, v, name, tag = 'input') => { const n = el(tag); n.dataset.k = k; n.value = v || ''; n.setAttribute('aria-label', name); if (tag === 'textarea') n.rows = Math.min(8, Math.max(1, Math.ceil(n.value.length / 38), n.value.split('\n').length)); return n; };
-  const field = (name, n) => { const l = el('label', '', name); l.append(n); return l; };
-  const FIELDS = {
-    decisions: x => [input('text', x.text, '決議事項', 'textarea')],
-    open: x => [input('text', x.text, '未決事項', 'textarea')],
-    actions: x => { const two = el('div', 'two'); two.append(field('負責人', input('owner', x.owner, '負責人')), field('期限', input('due', x.due, '期限'))); return [input('task', x.task, '待辦事項', 'textarea'), two]; },
-    topics: x => [input('title', x.title, '討論主題'), input('points', (x.points || []).join('\n'), '討論重點，一行一點', 'textarea')],
+  const form = el('div', 'edit');
+  // 直接在內文上打字；清單整塊一起編輯，Enter 新增一項、刪光文字就是刪掉那一項
+  const area = (tag, k, text, ph) => { const n = el(tag, '', text || ''); n.dataset.k = k; n.dataset.ph = ph; n.setAttribute('role', 'textbox'); n.setAttribute('aria-label', ph); try { n.contentEditable = 'plaintext-only'; } catch { n.contentEditable = 'true'; } n.toggleAttribute('data-empty', !text); return n; };
+  const list = (k, items, ph) => {
+    const ul = el('ul'); ul.dataset.k = k; ul.dataset.ph = ph; ul.setAttribute('role', 'textbox'); ul.setAttribute('aria-multiline', 'true'); ul.setAttribute('aria-label', ph); ul.contentEditable = 'true';
+    for (const x of items.length ? items : [{ text: '' }]) { const li = el('li', '', x.text), s = parseTime(x.time); if (s != null) li.dataset.time = fmt(s); if (!x.text) li.append(el('br')); ul.append(li); }
+    ul.toggleAttribute('data-empty', !items.length); return ul;
   };
-  const row = (kind, x) => {
-    const n = el('div', 'erow'), main = el('div'), tools = el('div', 'etools'), del = el('button', 't', '刪除'), sec = parseTime(x.time);
-    n.dataset.kind = kind; n.dataset.time = x.time || ''; main.append(...FIELDS[kind](x));
-    if (sec != null) { const b = el('button', 't', fmt(sec)); b.onclick = () => jump(x.time); tools.append(b); }
-    del.onclick = () => { n.remove(); dirty(); }; tools.append(del); n.append(main, tools); return n;
-  };
-  const two = el('div', 'two'), start = input('start', localValue(new Date(m.start)), '會議時間'); start.type = 'datetime-local'; start.max = '9999-12-31T23:59';
-  two.append(field('會議名稱', input('title', m.title, '會議名稱')), field('會議時間', start), field('會議地點', input('place', m.place, '會議地點')), field('主持人', input('host', m.host, '主持人')));
-  const head = el('div'); head.dataset.kind = 'info'; head.append(two, field('與會人員', input('people', m.people, '與會人員'))); form.append(head);
-  const sum = el('div'); sum.dataset.kind = 'summary'; sum.append(input('summary', d.summary, '摘要', 'textarea')); form.append(el('h4', '', '摘要'), sum);
-  for (const kind of ['decisions', 'actions', 'open', 'topics']) {
-    const list = el('div'), add = el('button', '', '＋ 新增' + PARTS[kind]); list.append(...d[kind].map(x => row(kind, x)));
-    add.onclick = () => { const n = row(kind, {}); list.append(n); n.querySelector('[data-k]').focus(); dirty(); };
-    form.append(el('h4', '', PARTS[kind]), list, add);
+  const add = (name, fn) => { const b = el('button', 'add', '＋ ' + name); b.onclick = () => { fn().focus(); edit.dirty = true; }; return b; };
+  const dl = el('dl', 'info');
+  for (const [k, name, v] of [['title', '會議名稱', m.title], ['start', '會議時間', localValue(new Date(m.start))], ['place', '會議地點', m.place], ['host', '主持人', m.host], ['people', '與會人員', m.people]]) {
+    const n = el('input'), dd = el('dd'); if (k === 'start') { n.type = 'datetime-local'; n.max = '9999-12-31T23:59'; } n.dataset.k = k; n.value = v || ''; n.setAttribute('aria-label', name); dd.append(n); dl.append(el('dt', '', name), dd);
   }
-  form.oninput = dirty;
-  edit = { mid: m.id, was: JSON.stringify(d), start: start.value, dirty: false, err: '' };
+  const summary = area('p', 'summary', d.summary, '輸入摘要'); summary.classList.add('text');
+  form.append(dl, el('h4', '', PARTS.summary), summary, el('h4', '', PARTS.decisions), list('decisions', d.decisions, '輸入決議，按 Enter 新增下一項'));
+  const table = el('table'), th = el('tr'); for (const h of ['事項', '負責人', '期限', '']) th.append(el('th', '', h)); table.append(th);
+  const action = x => {
+    const tr = el('tr'), del = el('button', 't', '刪除'), last = el('td'); tr.dataset.time = x.time || '';
+    for (const [k, ph] of [['task', '事項'], ['owner', '負責人'], ['due', '期限']]) { const td = el('td'); td.append(area('div', k, x[k], ph)); tr.append(td); }
+    del.onclick = () => { tr.remove(); edit.dirty = true; }; last.append(del); tr.append(last); table.append(tr); return tr.querySelector('[data-k]');
+  };
+  d.actions.forEach(action); form.append(el('h4', '', PARTS.actions), table, add('新增待辦', () => action({})), el('h4', '', PARTS.open), list('open', d.open, '輸入未決事項，按 Enter 新增下一項'));
+  const topics = el('div'), topic = x => { const n = el('div', 'topic'), h = area('h5', 'title', x.title, '主題名稱'); n.append(h, list('points', (x.points || []).map(point), '輸入重點，按 Enter 新增下一點')); topics.append(n); return h; };
+  d.topics.forEach(topic); form.append(el('h4', '', PARTS.topics), topics, add('新增主題', () => topic({})));
+  form.addEventListener('beforeinput', e => { // 不要粗體等格式；主題和表格一格只有一行
+    if (e.inputType.startsWith('format') || e.inputType === 'insertFromDrop' || (/^insert(Paragraph|LineBreak)$/.test(e.inputType) && e.target.matches('h5, td > div'))) e.preventDefault();
+  });
+  form.addEventListener('paste', e => {
+    const n = e.target.closest?.('[contenteditable]'); if (!n) return; e.preventDefault();
+    let s = e.clipboardData.getData('text/plain').replace(/\r/g, '').trim(); if (n.tagName === 'UL') s = s.split('\n').map(x => x.replace(/^\s*(?:[•·●▪-]\s*|\d+[.、)]\s+)/, '').trim()).filter(Boolean).join('\n'); else if (n.tagName !== 'P') s = s.replace(/\s*\n\s*/g, ' ');
+    s.split('\n').forEach((x, i) => { if (i) document.execCommand(n.tagName === 'UL' ? 'insertParagraph' : 'insertLineBreak'); if (x) document.execCommand('insertText', false, x); });
+  });
+  form.addEventListener('input', e => {
+    edit.dirty = true; const n = e.target; if (!n.isContentEditable) return;
+    n.toggleAttribute('data-empty', !plain(n) && n.querySelectorAll('li').length < 2);
+    if (n.tagName !== 'UL' || e.isComposing) return;
+    const sel = getSelection();
+    if (!n.querySelector('li')) { const li = el('li', '', plain(n)); if (!li.textContent) li.append(el('br')); n.replaceChildren(li); sel.selectAllChildren(li); sel.collapseToEnd(); } // 全部刪光後仍保留一項可以打字
+    for (const li of n.querySelectorAll('li[data-time]')) if (!plain(li)) delete li.dataset.time; // 新的一項會複製上一項的時間
+  });
+  form.addEventListener('click', e => { const li = e.target.closest('li[data-time]'); if (li && e.clientX > li.getBoundingClientRect().right) jump(li.dataset.time); });
+  edit = { mid: m.id, was: JSON.stringify(d), start: localValue(new Date(m.start)), dirty: false, err: '' };
   $('out').replaceChildren(form); $('out').scrollTop = 0; render();
 }
 async function saveEdit() {
-  const e = edit, read = kind => [...$('out').querySelectorAll(`[data-kind=${kind}]`)].map(n => ({ ...Object.fromEntries([...n.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.value.trim()])), time: n.dataset.time }));
-  const [head] = read('info'), old = JSON.parse(e.was), timed = k => read(k).filter(x => x.text).map(x => ({ text: x.text, time: x.time }));
-  const data = { ...old, summary: read('summary')[0].summary, decisions: timed('decisions'), open: timed('open'),
-    actions: read('actions').filter(x => x.task || x.owner || x.due).map(({ task, owner, due, time }) => ({ task, owner, due, time })),
-    topics: read('topics').map(x => ({ title: x.title, points: x.points.split('\n').map(p => p.trim()).filter(Boolean) })).filter(x => x.title || x.points.length) };
-  const diff = Object.keys(PARTS).filter(k => JSON.stringify(data[k]) !== JSON.stringify(old[k]));
+  const e = edit, old = JSON.parse(e.was), form = $('out').querySelector('.edit'), one = (n, k) => n.querySelector(`[data-k=${k}]`);
+  const items = ul => [...ul.childNodes].map(n => ({ text: plain(n), time: n.dataset?.time || '' })).filter(x => x.text), head = Object.fromEntries([...form.querySelectorAll('.info input')].map(n => [n.dataset.k, n.value.trim()]));
+  const data = { ...old, summary: plain(one(form, 'summary')), decisions: items(one(form, 'decisions')), open: items(one(form, 'open')),
+    actions: [...form.querySelectorAll('tr[data-time]')].map(n => ({ task: plain(one(n, 'task')), owner: plain(one(n, 'owner')), due: plain(one(n, 'due')), time: n.dataset.time })).filter(x => x.task || x.owner || x.due),
+    topics: [...form.querySelectorAll('.topic')].map(n => ({ title: plain(one(n, 'title')), points: items(one(n, 'points')) })).filter(x => x.title || x.points.length) };
+  // 時間的寫法、空白不同不算修改
+  const norm = x => JSON.stringify(x, (k, v) => k === 'points' ? v.map(point).map(p => ({ text: p.text, time: p.time })) : k === 'time' ? parseTime(v) : typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : v);
+  const diff = Object.keys(PARTS).filter(k => norm(data[k]) !== norm(old[k])); for (const k of Object.keys(PARTS)) if (!diff.includes(k)) data[k] = old[k];
   $('btnEditSave').disabled = true;
   try {
     await patch('meetings', e.mid, x => {
