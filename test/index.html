@@ -107,6 +107,7 @@ body:has(#setup:not([hidden])) { background-image:url("data:image/svg+xml,%3Csvg
 .who:hover:not(:disabled) { filter:brightness(.95); }
 .spk .who { line-height:24px; font-size:14px; }
 label.check { display:flex; gap:8px; align-items:baseline; flex-wrap:wrap; }
+#spkScope { margin-top:12px; } #spkScope label { margin-top:8px; font-weight:400; }
 label.check input { display:inline; width:auto; min-height:0; margin:0; }
 
 /* 模式切換 */
@@ -284,9 +285,13 @@ dialog label + .hint { margin-top:6px; }
 </dialog>
 <dialog id="spkDlg">
   <h2 id="spkTitle">改講者名字</h2>
-  <label id="spkPickL">這一行是誰說的<select id="spkPick"></select></label>
+  <label id="spkPickL">改成誰<select id="spkPick"></select></label>
   <label id="spkNameL">名字 <small>可以從與會者挑，也可以自己打</small><input id="spkName" list="spkPeople" autocomplete="off"></label>
   <datalist id="spkPeople"></datalist>
+  <div id="spkScope" role="radiogroup" aria-label="套用範圍">
+    <label class="check"><input type="radio" name="spkAll" value="1"><span id="spkAllText"></span></label>
+    <label class="check"><input type="radio" name="spkAll" value="0">只改這一行</label>
+  </div>
   <div class="row" style="margin-top:18px"><span class="spacer"></span><button id="spkCancel">取消</button><button id="spkOk" class="primary">套用</button></div>
 </dialog>
 
@@ -453,7 +458,7 @@ function renderTranscript(m, segs, recording) {
     frag.append(h);
     s.lines.forEach((l, i) => {
       const d = el('div', 'line'), t = el('span');
-      if (l.s) { const w = el('button', `who c${ids.indexOf(l.s) % 6}${l.s === prev ? ' same' : ''}`, spkName(m, l.s)); w.title = '點一下改成別人說的'; w.onclick = () => openSpk({ mid: s.mid, idx: s.idx, i, cur: l.s }); t.append(w); }
+      if (l.s) { const w = el('button', `who c${ids.indexOf(l.s) % 6}${l.s === prev ? ' same' : ''}`, spkName(m, l.s)); w.title = '點一下改講者，可以整批一起改'; w.onclick = () => openSpk({ mid: s.mid, idx: s.idx, i, cur: l.s }); t.append(w); }
       prev = l.s; t.append(l.text);
       d.dataset.t = l.t; d.append(el('time', '', fmt(l.t)), t); frag.append(d);
     });
@@ -1221,6 +1226,7 @@ function speakers(mid, restart) {
   return spkRuns[mid] ||= (async () => {
     const st = spkState[mid] = { busy: true, since: Date.now() }; render();
     try {
+      spkUndo = null;
       if (restart) {
         for (const s of await getSegs(mid)) if (s.spk || s.lines.some(l => l.s)) await patch('segs', [mid, s.idx], x => { x.spk = 0; x.lines.forEach(l => delete l.s); });
         await patch('meetings', mid, m => m.spk = { names: {}, info: {}, guess: {}, v: (m.spk?.v || 0) + 1 });
@@ -1292,33 +1298,54 @@ function renderSpk(m, segs, recording) {
     if (all && !confirm('重新標講者會清掉目前的講者和改過的名字，並再用一次 Gemini 額度。要繼續嗎？')) return;
     await patch('meetings', m.id, x => x.diarize = true); speakers(m.id, all);
   };
+  if (spkUndo?.mid === m.id && !st.busy) { const u = el('button', 't', '復原'); u.onclick = undoSpk; const n = el('span', 'status', spkUndo.text); n.id = 'spkDone'; frag.append(n, u); }
   frag.append(msg, go); bar.replaceChildren(frag);
 }
 // 改講者名字，或改某一行是誰說的
 let spkEdit = null;
 async function openSpk(edit) {
-  const m = await getMeeting(edit.mid), ids = spkIds(await getSegs(edit.mid)), line = edit.idx != null; spkEdit = edit;
-  $('spkTitle').textContent = line ? '這一行是誰說的' : '改講者名字';
+  const m = await getMeeting(edit.mid), segs = await getSegs(edit.mid), ids = spkIds(segs), line = edit.idx != null, n = usable(segs).flatMap(s => s.lines).filter(l => l.s === edit.cur).length; spkEdit = edit;
+  $('spkTitle').textContent = line ? '更換講者' : '改講者名字';
   $('spkPickL').hidden = !line;
-  $('spkPick').replaceChildren(...ids.map(id => new Option(spkName(m, id), id)), new Option('其他人（新增一位講者）', '+'));
-  $('spkPick').value = edit.cur || '+';
+  $('spkPick').replaceChildren(...ids.map(id => new Option(spkName(m, id), id)), new Option('輸入其他名字', '+'));
+  $('spkPick').value = '+';
+  $('spkScope').hidden = !line || n < 2; $('spkAllText').textContent = `「${spkName(m, edit.cur)}」的 ${n} 行全部一起改`; document.querySelector(`[name=spkAll][value="${+(line && n > 1)}"]`).checked = true;
   $('spkName').value = line ? '' : m.spk?.names?.[edit.id] || '';
-  $('spkName').placeholder = line ? '' : spkName(m, edit.id);
+  $('spkName').placeholder = spkName(m, edit.cur || edit.id);
   $('spkPeople').replaceChildren(...people(m).map(p => new Option(p)));
   spkPickChange(); $('spkDlg').showModal();
 }
 const spkPickChange = () => $('spkNameL').hidden = spkEdit?.idx != null && $('spkPick').value !== '+';
+let spkUndo = null; // 上一次整批更換前的樣子，只留在這次開啟的網頁
 async function applySpk() {
   const e = spkEdit, name = $('spkName').value.trim(); if (!e) return;
+  const line = e.idx != null, all = !line || document.querySelector('[name=spkAll]:checked').value === '1', from = line ? e.cur : e.id;
+  if (line && all && $('spkPick').value === '+' && !name) { $('spkName').focus(); return; }
+  const m = await getMeeting(e.mid), segs = await getSegs(e.mid), ids = spkIds(segs);
+  let to = line ? $('spkPick').value : '+';
+  if (to === '+') to = name && ids.find(id => spkName(m, id) === name) || '+'; // 打的是已經有的講者，就併到那一位
+  const same = l => l.s === from, hits = segs.filter(s => s.lines.some(same)), lines = hits.flatMap(s => s.lines.flatMap((l, i) => same(l) ? [[s.idx, i]] : []));
   const bump = x => { const sp = x.spk ||= {}; sp.names ||= {}; sp.v = (sp.v || 0) + 1; return sp; };
-  if (e.idx == null) await patch('meetings', e.mid, x => { const sp = bump(x); sp.names[e.id] = name; delete sp.guess?.[e.id]; });
-  else {
-    let id = $('spkPick').value;
-    if (id === '+') { id = nextId(spkIds(await getSegs(e.mid))); await patch('meetings', e.mid, x => { bump(x).names[id] = name; }); }
-    else await patch('meetings', e.mid, bump);
-    await patch('segs', [e.mid, e.idx], s => { s.lines[e.i].s = id; });
+  if (to === from) { if (m.spk?.guess?.[from]) await patch('meetings', e.mid, x => { delete bump(x).guess[from]; }); } // 確認推測的名字
+  else if (!all) {
+    if (to === '+') { to = nextId(ids); await patch('meetings', e.mid, x => { bump(x).names[to] = name; }); } else await patch('meetings', e.mid, bump);
+    await patch('segs', [e.mid, e.idx], s => { s.lines[e.i].s = to; });
+    spkUndo = null;
+  } else {
+    spkUndo = { mid: e.mid, from, spk: structuredClone(m.spk || {}), lines: to === '+' ? [] : lines, text: to === '+' ? `「${spkName(m, from)}」${lines.length} 行已改成「${name || spkName({}, from)}」` : `「${spkName(m, from)}」${lines.length} 行已併到「${spkName(m, to)}」` };
+    if (to === '+') await patch('meetings', e.mid, x => { const sp = bump(x); sp.names[from] = name; delete sp.guess?.[from]; });
+    else {
+      for (const s of hits) await patch('segs', [e.mid, s.idx], x => x.lines.forEach(l => { if (same(l)) l.s = to; }));
+      await patch('meetings', e.mid, x => { const sp = bump(x); for (const k of ['names', 'guess', 'info']) delete sp[k]?.[from]; });
+    }
   }
   $('spkDlg').close(); render();
+}
+async function undoSpk() {
+  const u = spkUndo; if (!u) return; spkUndo = null;
+  for (const idx of new Set(u.lines.map(x => x[0]))) await patch('segs', [u.mid, idx], s => { for (const [k, i] of u.lines) if (k === idx) s.lines[i].s = u.from; });
+  await patch('meetings', u.mid, x => { x.spk = { ...u.spk, v: (x.spk?.v || 0) + 1 }; });
+  render();
 }
 function spkSetup() { $('fSpkL').hidden = !cfg.gemini; $('fSpk').checked = localStorage.getItem('mn.spk') === '1'; }
 
