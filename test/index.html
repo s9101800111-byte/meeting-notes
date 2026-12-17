@@ -141,6 +141,7 @@ dialog label + .hint { margin-top:6px; }
 #cmpDlg { width:min(1100px, calc(100vw - 24px)); } #cmpDlg label { margin:0; }
 .cmp[hidden] { display:none !important; }
 .cmp { display:grid; grid-template-columns:60px 1fr 1fr; gap:4px 16px; padding:8px 0; border-top:1px solid var(--line); }
+#cmpMsg { flex:1 1 100%; margin:0; line-height:1.5; }
 #cmpBar { position:sticky; top:-24px; z-index:1; margin:0 -4px; padding:12px 4px; background:var(--paper); }
 .cmp.top { font-weight:600; } .cmp .t { text-align:left; padding:0; align-self:start; }
 .cmp mark { background:#f5e6c6; color:inherit; border-radius:4px; } .cmp mark.g { background:var(--mint); }
@@ -310,10 +311,9 @@ dialog label + .hint { margin-top:6px; }
 <dialog id="cmpDlg">
   <h2>比較文字</h2>
   <p class="hint">同一段錄音，分別由 Groq Whisper 和 Gemini Transcribe 1 轉成文字。標色的是兩邊不同的字，不代表哪邊錯；點時間可以聽原音確認。按「套用合併版」之前，都不會改到逐字稿。</p>
-  <p id="cmpMsg" class="status" role="status"></p>
   <p id="cmpTerms" class="hint" hidden></p>
   <p id="mixHint" class="hint" hidden></p>
-  <div id="cmpBar" class="row"><span id="cmpTabs" class="switch" hidden><button data-v="cmp">左右比較</button><button data-v="mix">合併版</button></span><label class="check"><input id="cmpOnly" type="checkbox" checked><span id="cmpOnlyText">只看不同的地方</span></label><span class="spacer"></span><button id="cmpRetry" hidden>重試</button><button id="mixUndo" hidden>換回 Groq 原文</button><button id="mixGo" class="primary" hidden>產生合併版</button><button id="mixUse" class="primary" hidden>套用合併版</button><button id="cmpClose">關閉</button></div>
+  <div id="cmpBar" class="row"><span id="cmpTabs" class="switch" hidden><button data-v="cmp">左右比較</button><button data-v="mix">合併版</button></span><label class="check"><input id="cmpOnly" type="checkbox" checked><span id="cmpOnlyText">只看不同的地方</span></label><span class="spacer"></span><button id="cmpRetry" hidden>重試</button><button id="mixUndo" hidden>換回 Groq 原文</button><button id="mixGo" class="primary" hidden>產生合併版</button><button id="mixUse" class="primary" hidden>套用合併版</button><button id="cmpClose">關閉</button><p id="cmpMsg" class="status" role="status"></p></div>
   <div id="cmpRows"></div>
 </dialog>
 <dialog id="install">
@@ -969,9 +969,9 @@ function pump() {
 
 /* ---------- Gemini 整理 ---------- */
 // 主模型忙線、額度用完或逾時，立刻改用備援模型，不讓使用者乾等
-async function gemini(system, text, level, schema, model = cfg.model) {
-  try { return { out: await askGemini(model, system, text, level, schema), backup: false }; }
-  catch (e) { if (e.kind !== 'wait') throw e; return { out: await askGemini(model === LITE ? BEST : LITE, system, text, level, schema), backup: true }; }
+async function gemini(system, text, level, schema, model = cfg.model, timeout) {
+  try { return { out: await askGemini(model, system, text, level, schema, timeout), backup: false }; }
+  catch (e) { if (e.kind !== 'wait') throw e; return { out: await askGemini(model === LITE ? BEST : LITE, system, text, level, schema, timeout), backup: true }; }
 }
 async function askGemini(model, system, input, level, schema, timeout = 90000) { // input：文字，或是含音檔的 parts
   const body = { system_instruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: typeof input === 'string' ? [{ text: input }] : input }], generationConfig: { thinkingConfig: { thinkingLevel: level } } };
@@ -1308,7 +1308,7 @@ function cutText(text, heard, at) {
   for (let i = 1; i <= n; i++) for (let j = 1; j <= k; j++) F[i][j] = C[i - 1] === H[j - 1] ? F[i - 1][j - 1] + 1 : Math.max(F[i - 1][j], F[i][j - 1]);
   for (let i = n - 1; i >= 0; i--) for (let j = k - 1; j >= 0; j--) B[i][j] = C[i] === H[j] ? B[i + 1][j + 1] + 1 : Math.max(B[i + 1][j], B[i][j + 1]);
   let p = 0;
-  const cut = at.map(j => { let best = -1; for (let i = p; i <= n; i++) { const x = F[i][j] + B[i][j] + (i && /[\s\p{P}]/u.test(T[i - 1]) ? 0.5 : 0) - Math.abs(i / n - j / k) * 0.4; if (x > best) { best = x; p = i; } } return p; });
+  const cut = at.map(j => { let best = -1; for (let i = p; i <= n; i++) { const x = F[i][j] + B[i][j] + (!i ? 0 : /[。！？!?]/.test(T[i - 1]) ? 0.6 : T[i - 1] === '、' ? 0.2 : /[\s\p{P}]/u.test(T[i - 1]) ? 0.5 : 0) - Math.abs(i / n - j / k) * 0.4; if (x > best) { best = x; p = i; } } return p; });
   return [0, ...cut].map((from, i) => T.slice(from, cut[i] ?? n).join('').trim());
 }
 function splitLine(l, words) {
@@ -1401,7 +1401,7 @@ async function openCompare() {
 async function runCompare() {
   const mid = cmpMid, say = (text, err) => { if (cmpMid === mid) { $('cmpMsg').textContent = text; $('cmpMsg').classList.toggle('err', !!err); $('cmpRetry').hidden = !err; } };
   if (cmpRun && cmpRun !== mid) return say('另一場會議還在比較，完成後再按重試', true);
-  if (cmpRun) return say('Gemini 轉文字中…'); cmpRun = mid;
+  if (cmpRun) return say('還在處理中…'); cmpRun = mid;
   try {
     const m = await getMeeting(mid);
     for (;;) {
@@ -1420,7 +1420,8 @@ async function showCompare(mid) {
   cmpData = { m, segs: segs.map(s => {
     const lines = baseOf(s, ids), strip = l => [...l.text].filter(c => /[^\s\p{P}]/u.test(c)); let n = 0;
     const right = cutText(s.alt, lines.flatMap(strip), lines.slice(0, -1).map(l => n += strip(l).length));
-    return { s, lines, right, parts: lines.map((l, k) => partsOf(l.text, right[k])) };
+    const parts = lines.map((l, k) => partsOf(l.text, right[k])); if (s.mg && !parts.every((ps, k) => s.mg[k]?.length === spots(ps).length)) delete s.mg; // 舊版切法存下的選字對不上，重做
+    return { s, lines, right, parts };
   }) };
   if (!mixReady()) cmpView = 'cmp';
   drawCompare();
@@ -1463,7 +1464,7 @@ function baseOf(s, ids) {
 }
 function setMixed(m, on) { m.mixed = on; m.old = {}; if (m.minutes) m.old.minutes = 1; for (const k of Object.keys(m.clean || {})) if (m.clean[k].length) m.old[k] = 1; }
 const toks = s => [...s.matchAll(/\d(?:[\d,.:]*\d)?%?|[a-z][a-z\d]*(?:[-'’][a-z\d]+)*|[^\s\p{P}]|%/giu)].map(x => ({ c: [...x[0]].map(canon).join(''), i: x.index, e: x.index + x[0].length }));
-const hasNum = s => /\d/.test(s.normalize('NFKC')) || /[一二三四五六七八九十兩幾][十百千萬億]/.test(s);
+const nums = s => (s.normalize('NFKC').match(/\d[\d,.:]*|[一二三四五六七八九十兩百千萬億]{2,}|[一二三四五六七八九十兩](?=[、，,.條項次年月日號屆元人])/g) || []).map(x => [...x].map(canon).join('').replace(/[,.:]/g, '').replace(/^(\d?)十(\d?)$/, (_, a, b) => (a || 1) * 10 + +b)).join('|');
 // 把一行拆成「兩邊相同」和「兩邊不同」的小塊。數字和英文單字整個一起比，不拆開
 function partsOf(x, y) {
   const A = toks(x), B = toks(y), F = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1)), runs = [];
@@ -1477,6 +1478,12 @@ function partsOf(x, y) {
   for (let k = 0; k < runs.length; k++) { // 兩處不同只隔一個字，就當成同一處，才看得懂
     const r = runs[k]; if (r.same && r.a === 1 && k && k < runs.length - 1 && !tail(x, A, p)) { const [u, , w] = runs.splice(k - 1, 3); runs.splice(k - 1, 0, { same: false, a: u.a + 1 + w.a, b: u.b + 1 + w.b }); k--; p += 1 + w.a; } else p += r.a;
   }
+  // 差異太多太碎的一行，逐字選會拼出不通順的句子：頭尾相同的保留，中間整段二選一
+  const diff = runs.filter(r => !r.same), many = diff.reduce((n, r) => n + Math.max(r.a, r.b), 0);
+  if (diff.length > 1 && many > Math.max(A.length, B.length) * 0.35) {
+    const f = runs.findIndex(r => !r.same), l = runs.findLastIndex(r => !r.same), mid = runs.slice(f, l + 1), sum = k => mid.reduce((n, r) => n + r[k], 0);
+    runs.splice(f, mid.length, { same: false, a: sum('a'), b: sum('b') });
+  }
   const out = [], lead = x.slice(0, A[0]?.i ?? x.length); if (lead) out.push({ s: lead });
   let i = 0, j = 0;
   for (const r of runs) {
@@ -1484,18 +1491,19 @@ function partsOf(x, y) {
     if (r.same) out.push({ s: x.slice(A[i].i, A[i + r.a]?.i ?? x.length) });
     else {
       const a = cut(x, A, i, r.a), b = cut(y, B, j, r.b);
-      out.push({ a, b, at: r.a ? tail(x, A, i + r.a - 1) : '', bt: r.b ? tail(y, B, j + r.b - 1) : '', solo: !A.length || !B.length, ask: !a || !b ? Math.max(r.a, r.b) >= 6 : hasNum(a) || hasNum(b) });
+      out.push({ a, b, at: r.a ? tail(x, A, i + r.a - 1) : '', bt: r.b ? tail(y, B, j + r.b - 1) : '', solo: !A.length || !B.length, ask: Math.abs(r.a - r.b) >= (a && b ? 12 : 6) || !!a && !!b && nums(a) !== nums(b) });
     }
     i += r.a; j += r.b;
   }
   return out;
 }
+const spotEnd = (p, g) => p.a ? p.at || (g.p === 1 && p.b ? p.bt : '') : spotText(p, g) ? p.bt : ''; // 後面接的標點
 const spotText = (p, g) => g.p === 2 ? g.x : g.p ? p.b : p.a;
 function compose(parts, picks) {
   let out = '', n = 0; const add = v => { if (v) out += (/[a-z\d]$/i.test(out) && /^[a-z\d]/i.test(v) ? ' ' : '') + v; };
   for (const p of parts) {
     if (p.s != null) { add(p.s); continue; }
-    const v = spotText(p, picks[n++]), end = p.a ? p.at : v ? p.bt : ''; add(v);
+    const v = spotText(p, picks[n++]), end = spotEnd(p, picks[n - 1]); add(v);
     if (end && out && !/[\s\p{P}]$/u.test(out)) out += end; // 標點不重複
   }
   return toks(out).length ? out.trim() : '';
@@ -1516,31 +1524,42 @@ const MIX_SCHEMA = obj({ picks: arr(str) });
 const spots = parts => parts.filter(p => p.s == null);
 function mixBatches(list) {
   const out = []; let n = 0, size = 0;
-  for (const x of list) { const k = x.parts.flatMap(spots).length, z = x.lines.reduce((a, l) => a + l.text.length, 0) + x.s.alt.length; if (!out.length || n + k > 600 || size + z > 16000) { out.push([]); n = size = 0; } out.at(-1).push(x); n += k; size += z; }
+  for (const x of list) { const k = x.parts.flatMap(spots).length, z = x.lines.reduce((a, l) => a + l.text.length, 0) + x.s.alt.length; if (!out.length || n + k > 250 || size + z > 8000) { out.push([]); n = size = 0; } out.at(-1).push(x); n += k; size += z; }
   return out.filter(b => b.some(x => x.parts.flatMap(spots).length));
 }
-async function mixBatch(m, batch) {
+async function mixBatch(m, batch, model) {
   const all = [], safe = s => s.replace(/[{}|]/g, ' '), words = wordsOf(m);
   const text = batch.flatMap(x => x.parts.map((ps, k) => `[${fmt(x.lines[k].t)}] ` + ps.map(p => p.s != null ? safe(p.s) : `{${all.push(p)}|${safe(p.a)}|${safe(p.b)}}${p.a ? p.at : p.bt}`).join(''))).join('\n');
-  const { out } = await gemini(MIX_PROMPT, `${words.length ? `與會者和專有名詞：${words.join('、')}\n\n` : ''}<transcript>\n${text}\n</transcript>`, 'MEDIUM', MIX_SCHEMA, BEST), got = {};
+  const { out, backup } = await gemini(MIX_PROMPT, `${words.length ? `與會者和專有名詞：${words.join('、')}\n\n` : ''}<transcript>\n${text}\n</transcript>`, 'MEDIUM', MIX_SCHEMA, model, 180000), got = {};
   for (const y of JSON.parse(out).picks) { const k = /^\s*(\d+)\s*([AB])\s*(\?|？)?\s*$/i.exec(y); if (k) got[k[1]] = { p: +(k[2].toUpperCase() === 'B'), q: k[3] ? 1 : 0 }; }
   let id = 0;
   for (const x of batch) {
     const mg = x.parts.map(ps => spots(ps).map(p => { const g = got[++id] || { p: 0, q: 1 }; return p.solo ? { p: p.a ? 0 : 1, q: 1 } : { p: g.p, q: +(g.q || p.ask) }; })); // 整句只有一邊有：先保留，等使用者聽過再決定
     await patch('segs', [m.id, x.s.idx], s => { s.mg = mg; }); x.s.mg = mg;
   }
+  return backup;
 }
 async function makeMix() {
   const mid = cmpMid, { m, segs } = cmpData, say = (text, err) => { if (cmpMid === mid) { $('cmpMsg').textContent = text; $('cmpMsg').classList.toggle('err', !!err); } };
   if (cmpRun) return say('還有會議在處理，完成後再按一次', true);
   cmpRun = mid; $('mixGo').disabled = true;
+  let step = '', since = Date.now(), fail = ''; const tick = setInterval(() => say(`${step} ${Math.floor((Date.now() - since) / 1000)} 秒`), 1000);
   try {
     const none = segs.filter(x => !x.s.mg && !x.parts.flatMap(spots).length); for (const x of none) { x.s.mg = x.parts.map(() => []); await patch('segs', [mid, x.s.idx], s => { s.mg = x.s.mg; }); }
-    const todo = mixBatches(segs.filter(x => !x.s.mg));
-    for (const [i, b] of todo.entries()) { say(`Gemini 選字中…（第 ${i + 1}／${todo.length} 次）`); await mixBatch(m, b); }
-    cmpRun = null; if (cmpMid === mid) { cmpView = 'mix'; $('cmpOnly').checked = true; drawCompare(); }
-  } catch (e) { say('合併沒有完成：' + e.message + '。做好的部分已保存，再按一次「產生合併版」會接著做', true); }
-  finally { cmpRun = null; $('mixGo').disabled = false; }
+    const todo = mixBatches(segs.filter(x => !x.s.mg)); let model = BEST;
+    for (const [i, b] of todo.entries()) for (let tries = 0; ;) {
+      step = `Gemini 選字中…第 ${i + 1}／${todo.length} 次，每次可能要一兩分鐘，請不要關掉網頁。`; since = Date.now(); say(step);
+      try { if (await mixBatch(m, b, model)) model = LITE; break; } // 主模型忙線或額度用完，後面直接用備援，不再等一次
+      catch (e) {
+        if (e.kind !== 'wait' || ++tries > 2 || e.wait > 90) throw e;
+        step = `${e.message}，${e.wait} 秒後自動重試。已等`; since = Date.now(); say(step); await new Promise(ok => setTimeout(ok, e.wait * 1000));
+      }
+    }
+  } catch (e) { fail = `合併沒有完成：${e.message}。做好的部分已保存，再按一次「產生合併版」會接著做`; }
+  clearInterval(tick); cmpRun = null;
+  if (cmpMid !== mid) return;
+  if (!fail) { cmpView = 'mix'; $('cmpOnly').checked = true; }
+  await showCompare(mid); if (fail) say(fail, true); else $('cmpDlg').scrollTop = 0;
 }
 function mixRow(x, k) {
   const row = el('div', 'cmp mix'), body = el('div'), picks = x.s.mg[k], ps = x.parts[k]; let n = 0;
@@ -1557,7 +1576,7 @@ function mixRow(x, k) {
       inp.placeholder = '自己輸入'; inp.value = g.p === 2 ? g.x : ''; inp.setAttribute('aria-label', '自己輸入'); ok.onclick = () => inp.value.trim() && set(2, inp.value.trim()); inp.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); ok.click(); } };
       box.append(inp, ok); row.append(box);
     };
-    body.append(b); const end = p.a ? p.at : v ? p.bt : ''; if (end) body.append(end);
+    body.append(b); const end = spotEnd(p, g); if (end) body.append(end);
   }
   row.append(hearBtn(x.s, x.lines[k]), body);
   if (picks.some(g => g.q)) { const ok = el('button', 't ok', '這句沒問題'); ok.onclick = () => { picks.forEach(g => { g.q = 0; }); save(); }; row.append(ok); }
