@@ -298,6 +298,7 @@ dialog label + .hint { margin-top:6px; }
   <label>整理用的 Gemini 模型 <small>分辨講者固定用 Gemini Transcribe 1，同一把金鑰就能用</small>
     <select id="kModel"><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（免費次數較多）</option><option value="gemini-4-hydrogen">Gemini 4 Hydrogen（品質較好，免費次數較少）</option></select>
   </label>
+  <label class="check"><input id="kRelay" type="checkbox">Groq 額度用完時，改用 Gemini 轉文字 <small>逐字稿不中斷，Groq 恢復後再自動補一份，兩份都好了可以按「比較文字」合併。只要用到一次，那場會議的錄音就會整場送給 Google</small></label>
   <p class="notice">Gemini 免費版會把內容用於改善 Google 產品，機密會議請使用付費金鑰。</p>
   </div>
   <div class="row"><button id="btnTest" class="ghost">測試金鑰</button><span class="spacer"></span><button id="btnCancel">取消</button><button id="btnSave" class="primary">儲存</button></div>
@@ -361,6 +362,7 @@ const cfg = {
   get gemini() { return localStorage.getItem('mn.gemini') || ''; },
   get model() { return localStorage.getItem('mn.model2') || LITE; }, // 舊的 mn.model 存的是以前的預設值，不沿用
   get ai() { return this.gemini ? 'Gemini' : this.groq ? 'Groq' : ''; }, // 有 Gemini 金鑰才用 Gemini 整理
+  get relay() { return !!this.gemini && localStorage.getItem('mn.relay') === '1'; }, // Groq 額度用完時由 Gemini 接手轉文字
   get segSec() { return +localStorage.getItem('mn.segSec') || 180; },
 };
 
@@ -485,6 +487,7 @@ async function render() {
   const st = $('sttStatus');
   st.className = 'status' + (waiting && sttMsg?.err || failed ? ' err' : '');
   st.textContent = waiting ? `還有 ${waiting} 段等待轉錄${sttMsg ? '：' + sttMsg.text : ''}` : failed ? `有 ${failed} 段轉錄失敗，可按「重試」` : recording ? (!rec.t0 ? '按「開始錄音」才會開始錄，現在可以先看音量條試麥克風' : !rec.runAt ? '已暫停，暫停中的聲音不會錄進去，按「繼續錄音」接著錄' : `錄音中，約每 ${Math.max(1, Math.round(cfg.segSec / 60))} 分鐘更新一次`) : segs.length ? (m.mixed ? '轉錄完成，目前是合併版' : '轉錄完成') : '';
+  if (!waiting && !failed) st.textContent += recording ? (rec.runAt && groqOut() ? '。Groq 額度用完，目前由 Gemini 轉文字' : '') : relayText(m, segs);
   if (m.lost) st.textContent += `（${lostText(m)}）`;
   for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
   renderOut(m, segs, recording);
@@ -498,6 +501,7 @@ function renderTranscript(m, segs, recording) {
     if (s.status === 'pending') h.append(el('span', '', '等待轉錄'));
     if (s.status === 'failed') { const r = el('button', '', '重試'); r.onclick = async () => { await patch('segs', [s.mid, s.idx], x => { x.status = 'pending'; x.err = ''; }); render(); pump(); }; h.append(el('span', 'status err', '失敗：' + s.err), r); }
     if (s.status === 'done' && !s.lines.length) h.append(el('span', '', '沒有偵測到說話聲'));
+    if (s.src && !s.g) h.append(el('span', 'noise', '由 Gemini 轉' + (s.noGroq ? '，Groq 沒有補成功' : s.alt == null ? '，等 Groq 補第二份' : '')));
     if (s.noise?.length) h.append(el('span', 'noise', `已略過疑似雜音：${s.noise.slice(0, 3).map(x => x.slice(0, 12)).join('、')}${s.noise.length > 3 ? ` 等 ${s.noise.length} 句` : ''}`));
     frag.append(h);
     s.lines.forEach((l, i) => {
@@ -890,7 +894,7 @@ function showQuota() {
   b.textContent = !cfg.groq ? '額度' : sttOut ? `轉錄額度用完，${clockAt(gh.until)} 恢復` : `轉錄額度約剩 ${mins(q.left)} 分鐘`;
   b.className = 'ghost' + (sttOut || q.gemHit ? ' out' : cfg.groq && q.left < 600 ? ' low' : '');
   b.title = '估計值，點一下看 Groq 和 Gemini 的詳細用量和重置時間';
-  $('setupQuota').textContent = !cfg.groq ? '' : sttOut ? `　Groq 轉錄額度目前用完，約 ${clockAt(gh.until)} 恢復；先錄的會保存，恢復後自動轉錄。` : q.left < 3600 ? `　Groq 這 1 小時大約還能轉錄 ${mins(q.left)} 分鐘的錄音（估計），超過的部分會保存起來，額度恢復後自動轉錄。` : '';
+  $('setupQuota').textContent = !cfg.groq ? '' : sttOut ? `　Groq 轉錄額度目前用完，約 ${clockAt(gh.until)} 恢復；${cfg.relay ? '這段期間改由 Gemini 轉文字' : '先錄的會保存，恢復後自動轉錄'}。` : q.left < 3600 ? `　Groq 這 1 小時大約還能轉錄 ${mins(q.left)} 分鐘的錄音（估計），超過的部分${cfg.relay ? '改由 Gemini 轉文字' : '會保存起來，額度恢復後自動轉錄'}。` : '';
   if ($('quotaDlg').open) quotaBody(q);
 }
 function qRow(label, used, limit, unit, note, hitNote) {
@@ -924,7 +928,7 @@ function quotaBody(q) {
   if (!cfg.gemini) f.append(el('p', 'hint', '尚未設定 Gemini 金鑰，整理會改用 Groq'));
   else {
     const models = [...new Set([cfg.model, cfg.model === LITE ? BEST : LITE, SPK_MODEL, ...Object.keys(q.gem)])], hh = q.gemHit;
-    for (const m of models) f.append(qRow(m === SPK_MODEL ? m + '（分辨講者）' : m, q.gem[m] || 0, q.lims[m]?.RPD || (m === SPK_MODEL ? 300 : 0), '次（今天）', q.lims[m]?.RPD ? 'Google 回報的每天上限' : m === SPK_MODEL ? '免費版每天上限（Google 官方文件）' : '每天上限依帳號而定，Google 回報後會顯示在這裡', hh && hh.model === m ? `Google 回報額度用完${hh.limit ? `（${hh.metric === 'RPD' ? '每天' : '每分鐘'}上限 ${hh.limit}）` : ''}，${clockAt(hh.until)} 可以再用` : ''));
+    for (const m of models) f.append(qRow(m === SPK_MODEL ? m + (cfg.relay ? '（分辨講者、轉文字）' : '（分辨講者）') : m, q.gem[m] || 0, q.lims[m]?.RPD || (m === SPK_MODEL ? 300 : 0), '次（今天）', q.lims[m]?.RPD ? 'Google 回報的每天上限' : m === SPK_MODEL ? '免費版每天上限（Google 官方文件）' : '每天上限依帳號而定，Google 回報後會顯示在這裡', hh && hh.model === m ? `Google 回報額度用完${hh.limit ? `（${hh.metric === 'RPD' ? '每天' : '每分鐘'}上限 ${hh.limit}）` : ''}，${clockAt(hh.until)} 可以再用` : ''));
     if (hh && !models.includes(hh.model)) f.append(el('p', 'status err', `Google 回報額度用完，${clockAt(hh.until)} 可以再用`));
     f.append(el('p', 'hint', `每天的次數在 ${clockAt(q.reset)} 重置（美國太平洋時間午夜），還有 ${inMin(q.reset)}。`));
   }
@@ -969,16 +973,101 @@ async function transcribe(seg, m) {
 let wake = () => {}, again = false;
 const nap = sec => new Promise(r => { const t = setTimeout(r, sec * 1000); wake = () => { clearTimeout(t); r(); }; });
 window.addEventListener('online', () => wake());
+/* ---------- Groq 額度用完時由 Gemini 接手 ---------- */
+// seg.src='gemini'：這段先由 Gemini 轉，lines 是 Gemini 的文字，alt 是 Groq 後來補的；其他段落相反，lines 是 Groq、alt 是 Gemini
+// meeting.relay：1＝這場用過接手，還有第二份要補 2＝補完了
+let gemUntil = 0, gemErr = '', fillUntil = 0, fillTimer = 0;
+const groqUntil = () => { const h = loadJ('mn.hits', {}).Groq; return h && (!h.model || h.model === STT) ? h.until : 0; };
+const groqOut = () => cfg.relay && groqUntil() - Date.now() > 60e3; // 一分鐘內就恢復的不用換
+const ownText = s => s.lines.map(l => l.text).join(' ');
+function gemFail(e) {
+  gemErr = e.quota ? 'Groq 和 Gemini 的額度都用完' : `Groq 額度用完，${e.message}`;
+  gemUntil = e.kind === 'key' ? Infinity : e.quota && loadJ('mn.hits', {}).Gemini?.metric === 'RPD' ? nextLaMidnight() : Date.now() + e.wait * 1000;
+}
+function relayText(m, segs) {
+  if (!m.relay) return '';
+  const left = segs.filter(s => s.src && s.alt == null).length, ok = usable(segs), two = ok.filter(s => s.alt == null).length, at = Math.max(groqUntil(), fillUntil);
+  if (left) return `，Groq 還有 ${left} 段要補第二份${at > Date.now() ? `，約 ${clockAt(at)} 繼續` : ''}`;
+  if (two) return !m.diarize && cfg.relay ? `，Gemini 還有 ${two} 段要補第二份` : '';
+  return ok.length && cfg.gemini && !ok.every(s => s.g) ? '。兩份文字都轉好了，可以按「比較文字」合併' : '';
+}
+// 把 Gemini 聽到的字排成一行一行：換人、句子結束、停頓，或太長時換行
+function linesOf(words, s) {
+  const rows = []; let n = 0;
+  for (const w of words) {
+    const p = rows.at(-1)?.at(-1);
+    if (!p || w.spk !== p.spk || w.a - p.b > 1 || /[。！？!?]\s*$/.test(p.raw) || n >= 40 && /[，,、；;]\s*$/.test(p.raw) || n >= 80) { rows.push([]); n = 0; }
+    rows.at(-1).push(w); n += w.raw.length;
+  }
+  const text = toTW(rows.map(joinWords).join('\n')).split('\n'), fit = t => Math.min(s.start + s.dur, Math.max(s.start, t));
+  return rows.map((r, i) => ({ t: fit(r[0].a), e: fit(r.at(-1).b), text: text[i].trim(), spk: r[0].spk })).filter(l => /[^\s\p{P}]/u.test(l.text)).sort((a, b) => a.t - b.t);
+}
+async function relay(m, todo) {
+  if (m.diarize) await labelBatch(m, usable(await getSegs(m.id)), {}, todo); // 同一次就標好講者，不另外用額度
+  else {
+    const batch = nextBatch(todo), heard = await hearSegs(m, batch);
+    for (const [i, s] of batch.entries()) await patch('segs', [s.mid, s.idx], x => { x.status = 'done'; x.src = 'gemini'; x.spk = 0; x.lines = linesOf(heard[i], s).map(({ spk, ...l }) => l); });
+  }
+  await patch('meetings', m.id, x => { x.relay = 1; });
+}
+// 沒有新錄音要轉時，補第二份文字。有做事就回傳 true；要等額度就定時再來，不占著轉錄的位置
+async function fillSecond() {
+  clearTimeout(fillTimer); let next = Infinity;
+  for (const m of (await allMeetings()).filter(m => m.relay === 1)) {
+    const segs = await getSegs(m.id), s = segs.find(s => s.src && s.alt == null), rest = usable(segs).filter(s => !s.src && s.alt == null), now = Date.now();
+    if (s) {
+      const at = Math.max(groqUntil(), fillUntil);
+      if (at > now) next = Math.min(next, at);
+      else if (!rec || quotaInfo().left >= s.dur + 600) { // 正在錄音時，額度先留給新的錄音
+        try {
+          const { lines } = await transcribe(s, m);
+          await patch('segs', [s.mid, s.idx], x => { if (x.lines.length || !lines.length) x.alt = ownText({ lines }); else { x.lines = lines; x.alt = ''; x.spk = 0; delete x.src; } }); // Gemini 沒聽到、Groq 有聽到：直接用 Groq 的
+        } catch (e) {
+          if (e.kind === 'key') return false;
+          if (e.kind === 'wait') { if (!e.quota || groqUntil() <= Date.now()) fillUntil = Date.now() + e.wait * 1000; }
+          else await patch('segs', [s.mid, s.idx], x => { x.alt = ownText(x); x.noGroq = 1; });
+        }
+        render(); return true;
+      }
+    }
+    if (rest.length && !m.diarize && m.ended && cfg.relay) { // 有分辨講者的，標講者時就會順便補好
+      if (gemUntil > now) next = Math.min(next, gemUntil);
+      else {
+        const batch = nextBatch(rest);
+        try { const heard = await hearSegs(m, batch); for (const [i, b] of batch.entries()) await patch('segs', [b.mid, b.idx], x => { x.alt = rawText(heard[i]); }); }
+        catch (e) { if (e.kind === 'fatal') for (const b of batch) await patch('segs', [b.mid, b.idx], x => { x.alt = ownText(x); }); else gemFail(e); }
+        render(); return true;
+      }
+    }
+    if (!s && !rest.length && m.ended) await patch('meetings', m.id, x => { x.relay = 2; });
+  }
+  if (next < Infinity) fillTimer = setTimeout(pump, Math.min(next - Date.now() + 500, 2e9));
+  return false;
+}
 function pump() {
-  again = true;
+  again = true; if (cfg.relay) wake();
   return navigator.locks.request('pump', { ifAvailable: true }, async lock => {
     if (!lock) return;
     while (again) {
       again = false;
       for (;;) {
-        const seg = (await req(store('segs').index('status').getAll('pending'))).sort((a, b) => a.mid === b.mid ? a.idx - b.idx : 0)[0];
-        if (!seg) break;
+        const pend = (await req(store('segs').index('status').getAll('pending'))).sort((a, b) => a.mid === b.mid ? a.idx - b.idx : 0), seg = pend[0];
+        if (!seg) { if (cfg.groq && await fillSecond()) continue; break; }
         if (!cfg.groq) { sttMsg = { text: '尚未設定 Groq 金鑰', err: true }; render(); return; }
+        const full = cfg.relay ? groqUntil() : 0, hold = async (text, until) => { const at = new Date(until); sttMsg = { text: `${text}，${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())} 再試（錄音已保存）`, err: true }; render(); await nap(Math.max(1, (until - Date.now()) / 1000)); sttMsg = null; };
+        if (full > Date.now()) {
+          const first = pend.find(s => !s.noGem), todo = pend.filter(s => !s.noGem && s.mid === first.mid);
+          if (!groqOut()) await hold('額度用完', full);
+          else if (!first) await hold('Groq 額度用完，Gemini 轉不出這一段', full);
+          else if (gemUntil > Date.now()) await hold(gemErr, Math.min(full, gemUntil));
+          else {
+            sttMsg = { text: 'Groq 額度用完，改由 Gemini 轉錄中…' }; render();
+            try { await relay(await getMeeting(first.mid), todo); }
+            catch (e) { if (e.kind === 'wait' || e.kind === 'key') gemFail(e); else for (const s of nextBatch(todo)) await patch('segs', [s.mid, s.idx], x => { x.noGem = 1; }); }
+            sttMsg = null; render(); organize(first.mid);
+          }
+          continue;
+        }
         const m = await getMeeting(seg.mid), key = [seg.mid, seg.idx];
         if (!sttMsg) { sttMsg = { text: '轉錄中…' }; render(); }
         try {
@@ -987,7 +1076,7 @@ function pump() {
           await patch('segs', key, s => { s.status = 'done'; s.lines = lines; s.noise = noise; s.spk = 0; });
           render(); organize(seg.mid);
         } catch (e) {
-          if (e.kind === 'wait') { const at = new Date(Date.now() + e.wait * 1000); sttMsg = { text: `${e.message}，${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())} 再試（錄音已保存）`, err: true }; render(); await nap(e.wait); sttMsg = null; }
+          if (e.kind === 'wait') { sttMsg = null; if (!(e.quota && groqOut())) await hold(e.message, Date.now() + e.wait * 1000); }
           else if (e.kind === 'key') { sttMsg = { text: e.message, err: true }; render(); return; }
           else { sttMsg = null; await patch('segs', key, s => { s.status = 'failed'; s.err = e.message; }); render(); organize(seg.mid); }
         }
@@ -1325,7 +1414,7 @@ const people = m => [...new Set([m.host, m.people].join('、').split(/[、,，;�
 const letter = n => n < 26 ? String.fromCharCode(65 + n) : letter(Math.floor(n / 26) - 1) + letter(n % 26);
 const nextId = ids => { for (let i = 0; ; i++) if (!ids.includes(letter(i))) return letter(i); };
 const b64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
-const needSpeakers = (m, segs) => m.diarize && !!cfg.gemini && !!m.ended && !segs.some(s => s.status === 'pending') && usable(segs).some(s => !s.spk);
+const needSpeakers = (m, segs) => m.diarize && !!cfg.gemini && !!m.ended && !segs.some(s => s.status === 'pending') && (usable(segs).some(s => !s.spk) || m.relay && !m.named && usable(segs).length > 0); // 錄音中就由 Gemini 標好的，散會後還要推測名字
 // 線上會議：這一行的時間裡，主要是本機麥克風在出聲，就是使用者自己在說話
 function fromMic(seg, l) {
   if (!seg.who) return false;
@@ -1340,7 +1429,7 @@ function speakers(mid, restart) {
     try {
       spkUndo = null;
       if (restart) {
-        for (const s of await getSegs(mid)) if (s.spk || s.lines.some(l => l.s)) await patch('segs', [mid, s.idx], x => { x.lines = baseOf(x); delete x.g; delete x.mg; x.spk = 0; x.lines.forEach(l => delete l.s); });
+        for (const s of await getSegs(mid)) if (s.spk || s.g || s.lines.some(l => l.s)) await patch('segs', [mid, s.idx], x => { x.lines = baseOf(x); delete x.g; delete x.mg; x.spk = 0; x.lines.forEach(l => delete l.s); });
         await patch('meetings', mid, m => { m.spk = { names: {}, info: {}, guess: {}, v: (m.spk?.v || 0) + 1 }; if (m.mixed) setMixed(m, false); });
       }
       for (let tries = 0; ;) {
@@ -1354,7 +1443,7 @@ function speakers(mid, restart) {
           st.err = ''; st.retryAt = 0; st.since = Date.now(); render();
         }
       }
-      await nameSpeakers(mid, st).catch(() => {}); // 名字只是輔助，推測失敗就留著代號讓使用者自己改
+      await nameSpeakers(mid, st).catch(() => {}); await patch('meetings', mid, m => { m.named = 1; }); // 名字只是輔助，推測失敗就留著代號讓使用者自己改
     } catch (e) { st.err = '講者沒有標完：' + e.message; }
     finally { st.busy = false; st.retryAt = 0; delete spkRuns[mid]; render(); }
   })();
@@ -1376,7 +1465,14 @@ async function hear(blob, m) {
   });
 }
 const wordsOf = m => [m.host, m.people, m.vocab].join('、').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean);
-const rawText = words => toTW(words.reduce((s, w) => s + (/[a-z\d]$/i.test(s) && /^[a-z\d]/i.test(w.raw) ? ' ' : '') + w.raw, '').trim());
+const joinWords = words => words.reduce((s, w) => s + (/[a-z\d]$/i.test(s) && /^[a-z\d]/i.test(w.raw) ? ' ' : '') + w.raw, '');
+const rawText = words => toTW(joinWords(words).trim());
+// 幾段錄音一次送，回傳每一段聽到的字（時間從會議開頭算）
+async function hearSegs(m, batch) {
+  const tp = tape(), at = []; for (const s of batch) at.push(tp.add(await pcm16(s.blob)));
+  const words = await hear(tp.blob(), m);
+  return batch.map((s, i) => words.filter(w => { const k = (w.a + w.b) / 2; return k >= at[i] && k < (at[i + 1] ?? Infinity); }).map(w => ({ ...w, a: w.a - at[i] + s.start, b: w.b - at[i] + s.start })));
+}
 // 一批最多 13 分鐘
 function nextBatch(todo) { const batch = []; let dur = 0; for (const s of todo) { if (batch.length && dur + s.dur > SPK_SEC) break; batch.push(s); dur += s.dur; } return batch; }
 // 把好幾段聲音接成一個音檔
@@ -1425,8 +1521,8 @@ function splitLine(l, words) {
   }
   return [{ ...l, s: main }];
 }
-async function labelBatch(m, segs, st) {
-  const todo = segs.filter(s => !s.spk), batch = nextBatch(todo);
+async function labelBatch(m, segs, st, live) { // live：還沒轉文字的段落，文字也用這次聽到的
+  const todo = live || segs.filter(s => !s.spk), batch = nextBatch(todo);
   st.step = todo.length > batch.length || st.step ? `（這一批到 ${fmt(batch.at(-1).start + batch.at(-1).dur)}）` : ''; render();
   const tp = tape(), marks = []; for (const { id, clip } of await samples(segs)) { marks.push({ id, a: tp.add(clip), b: tp.sec }); tp.add(new Float32Array(8000)); }
   const main = tp.sec, at = []; for (const s of batch) at.push(tp.add(await pcm16(s.blob)));
@@ -1435,23 +1531,28 @@ async function labelBatch(m, segs, st) {
   const score = {}; for (const w of words) { const k = marks.find(k => mid(w) >= k.a && mid(w) < k.b); if (k) score[w.spk + '|' + k.id] = (score[w.spk + '|' + k.id] || 0) + w.b - w.a; }
   for (const [k] of Object.entries(score).sort((a, b) => b[1] - a[1])) { const [spk, id] = k.split('|'); if (!who[spk] && !ids.has(id)) { who[spk] = id; ids.add(id); } }
   const inSeg = (list, i) => list.filter(w => w.a >= main && mid(w) >= at[i] && mid(w) < (at[i + 1] ?? Infinity));
-  const said = batch.map((s, i) => inSeg(words, i).map(w => ({ ...w, a: w.a - at[i] + s.start, b: w.b - at[i] + s.start })));
-  const mic = batch.map(s => s.lines.map(l => fromMic(s, l))), old = spkIds(segs);
+  const shift = (list, i) => inSeg(list, i).map(w => ({ ...w, a: w.a - at[i] + batch[i].start, b: w.b - at[i] + batch[i].start }));
+  const said = batch.map((s, i) => shift(words, i)), base = batch.map((s, i) => live ? linesOf(shift(heard, i), s) : s.lines);
+  const mic = batch.map((s, i) => base[i].map(l => fromMic(s, l))), old = spkIds(segs);
   for (const spk of new Set(said.flat().map(w => w.spk))) {
     if (who[spk]) continue;
-    let me = 0, all = 0; said.forEach((ws, i) => ws.forEach(w => { if (w.spk !== spk) return; all += w.b - w.a; if (batch[i].lines.some((l, k) => mic[i][k] && mid(w) >= l.t && mid(w) < l.e)) me += w.b - w.a; }));
+    let me = 0, all = 0; said.forEach((ws, i) => ws.forEach(w => { if (w.spk !== spk) return; all += w.b - w.a; if (base[i].some((l, k) => mic[i][k] && mid(w) >= l.t && mid(w) < l.e)) me += w.b - w.a; }));
     ids.add(who[spk] = me > all * 0.7 ? 'ME' : nextId([...old, ...ids]));
   }
   let last = segs.filter(s => s.spk && s.idx < batch[0].idx).at(-1)?.lines.at(-1)?.s || '';
-  const done = batch.map((s, i) => s.lines.flatMap((l, k) => {
+  const done = batch.map((s, i) => base[i].flatMap((l, k) => {
+    if (live) { const { spk, ...x } = l; return [{ ...x, s: last = mic[i][k] ? 'ME' : who[spk] || last }]; }
     if (mic[i][k]) return [{ ...l, s: 'ME' }];
     const ws = said[i].map(w => ({ ...w, id: who[w.spk] })), e = l.e ?? l.t + 1; let hit = ws.filter(w => mid(w) >= l.t && mid(w) < e);
     if (!hit.length) { const gap = w => Math.max(l.t - w.b, w.a - e), near = ws.filter(w => gap(w) < 1).sort((a, b) => gap(a) - gap(b))[0]; hit = near ? [near] : []; }
     return splitLine({ ...l, e }, hit).map(x => { last = x.s ||= last; return x; }); // 沒聽到聲音的行沿用上一行的講者
   }));
-  const first = done.flat().find(l => l.s)?.s; if (!first) throw new ApiError('fatal', 'Gemini 沒有分出講者');
-  await patch('meetings', m.id, x => { const sp = x.spk ||= {}; sp.names ||= {}; sp.guess ||= {}; sp.v = (sp.v || 0) + 1; });
-  for (const [i, s] of batch.entries()) await patch('segs', [s.mid, s.idx], x => { x.lines = done[i].map(l => ({ ...l, s: l.s || first })); x.spk = 1; x.alt = rawText(inSeg(heard, i)); });
+  const first = done.flat().find(l => l.s)?.s; if (!first && !live) throw new ApiError('fatal', 'Gemini 沒有分出講者');
+  if (first) await patch('meetings', m.id, x => { const sp = x.spk ||= {}; sp.names ||= {}; sp.guess ||= {}; sp.v = (sp.v || 0) + 1; });
+  for (const [i, s] of batch.entries()) await patch('segs', [s.mid, s.idx], x => {
+    x.lines = done[i].map(l => ({ ...l, s: l.s || first })); x.spk = first ? 1 : 0;
+    if (live) { x.status = 'done'; x.src = 'gemini'; } else if (!x.src) x.alt = rawText(inSeg(heard, i));
+  });
   render();
 }
 // 聲音分不出名字，所以另外請整理用的模型讀文字推測；只收名單上有的、還沒給別人的
@@ -1509,20 +1610,20 @@ async function runCompare() {
     for (;;) {
       const all = cmpSegs(await getSegs(mid)), todo = cmpTodo(all); if (!todo.length) break;
       say(`Gemini 轉文字中…（剩 ${todo.length}／${all.length} 段）`);
-      const batch = nextBatch(todo), tp = tape(), at = []; for (const s of batch) at.push(tp.add(await pcm16(s.blob)));
-      const words = await hear(tp.blob(), m);
-      for (const [i, s] of batch.entries()) await patch('segs', [mid, s.idx], x => x.alt = rawText(words.filter(w => { const k = (w.a + w.b) / 2; return k >= at[i] && k < (at[i + 1] ?? Infinity); })));
+      const batch = nextBatch(todo), heard = await hearSegs(m, batch);
+      for (const [i, s] of batch.entries()) await patch('segs', [mid, s.idx], x => x.alt = rawText(heard[i]));
     }
     cmpRun = null; if (cmpMid === mid) await showCompare(mid);
   } catch (e) { say('沒有比較完：' + e.message, true); }
   finally { cmpRun = null; }
 }
 async function showCompare(mid) {
-  const m = await getMeeting(mid), segs = cmpSegs(await getSegs(mid)), ids = new Set(spkIds(segs)); if (cmpMid !== mid) return;
-  cmpData = { m, segs: segs.map(s => {
+  const m = await getMeeting(mid), all = await getSegs(mid), segs = cmpSegs(all), ids = new Set(spkIds(segs)); if (cmpMid !== mid) return;
+  const flip = p => p.s != null ? p : { ...p, a: p.b, b: p.a, at: p.at || p.bt, bt: p.at || p.bt }; // 先由 Gemini 轉的段落，左右對調後一樣是 a＝Groq、b＝Gemini
+  cmpData = { m, late: usable(all).filter(s => s.src && s.alt == null).length, segs: segs.map(s => {
     const lines = baseOf(s, ids), strip = l => [...l.text].filter(c => /[^\s\p{P}]/u.test(c)); let n = 0;
     const right = cutText(s.alt, lines.flatMap(strip), lines.slice(0, -1).map(l => n += strip(l).length));
-    const parts = lines.map((l, k) => partsOf(l.text, right[k])); if (s.mg && !parts.every((ps, k) => s.mg[k]?.length === spots(ps).length)) delete s.mg; // 舊版切法存下的選字對不上，重做
+    const parts = lines.map((l, k) => { const ps = partsOf(l.text, right[k]); return s.src ? ps.map(flip) : ps; }); if (s.mg && !parts.every((ps, k) => s.mg[k]?.length === spots(ps).length)) delete s.mg; // 舊版切法存下的選字對不上，重做
     return { s, lines, right, parts };
   }) };
   if (!mixReady()) cmpView = 'cmp';
@@ -1530,35 +1631,36 @@ async function showCompare(mid) {
 }
 const mixReady = () => cmpData.segs.every(x => x.s.mg);
 function drawCompare() {
-  const { m, segs } = cmpData, ready = mixReady(), mix = cmpView === 'mix', frag = document.createDocumentFragment(), unlabeled = segs.some(x => !x.s.spk);
+  const { m, segs } = cmpData, ready = mixReady(), mix = cmpView === 'mix', frag = document.createDocumentFragment(), unlabeled = m.diarize && segs.some(x => !x.s.spk), both = segs.some(x => x.s.src);
   $('cmpMsg').classList.remove('err'); $('cmpRetry').hidden = true; $('cmpTabs').hidden = !ready;
   for (const b of $('cmpTabs').children) b.setAttribute('aria-pressed', b.dataset.v === cmpView);
   $('cmpOnlyText').textContent = mix ? '只看待確認' : '只看不同的地方';
-  $('mixGo').hidden = ready; $('mixGo').disabled = unlabeled; $('mixUse').hidden = !mix; $('mixUndo').hidden = !m.mixed;
+  $('mixGo').hidden = ready; $('mixGo').disabled = unlabeled; $('mixUse').hidden = !mix; $('mixUndo').hidden = !m.mixed; $('mixUndo').textContent = both ? '換回合併前的文字' : '換回 Groq 原文';
   $('mixHint').hidden = ready && !mix;
   $('mixHint').textContent = mix ? '點有底色的字可以換另一邊或自己輸入。黃色是待確認：AI 沒把握、兩邊數字不同，或只有一邊有的句子。'
     : unlabeled ? '還有段落沒標完講者，關掉這個視窗按「繼續標講者」，標完才能產生合併版。' : `合併版：由 Gemini 看前後文，從兩邊選出較對的字，用 ${mixBatches(segs.filter(x => !x.s.mg)).length} 次額度。它聽不到錄音，沒把握的地方會留給你確認。`;
   if (mix) { for (const x of segs) x.lines.forEach((l, k) => { if (x.s.mg[k].length) frag.append(mixRow(x, k)); }); mixCount(); }
   else {
-    const top = el('div', 'cmp top'); top.append(el('span', '', '時間'), el('span', '', m.mixed ? 'Groq Whisper（原文）' : 'Groq Whisper（現在的逐字稿）'), el('span', '', 'Gemini Transcribe 1')); frag.append(top);
+    const top = el('div', 'cmp top'); top.append(el('span', '', '時間'), el('span', '', both ? 'Groq Whisper' : m.mixed ? 'Groq Whisper（原文）' : 'Groq Whisper（現在的逐字稿）'), el('span', '', 'Gemini Transcribe 1')); frag.append(top);
     let total = 0, onlyA = 0, onlyB = 0;
     for (const { s, lines, right } of segs) lines.forEach((l, i) => {
-      const d = diffText(l.text, right[i]), row = el('div', 'cmp'); total += d.n; onlyA += d.a.size; onlyB += d.b.size;
+      const [a, b] = s.src ? [right[i], l.text] : [l.text, right[i]], d = diffText(a, b), row = el('div', 'cmp'); total += d.n; onlyA += d.a.size; onlyB += d.b.size;
       row.dataset.same = +!(d.a.size + d.b.size);
-      row.append(hearBtn(s, l), marked(l.text, d.a, '', 'Groq'), marked(right[i], d.b, 'g', 'Gemini')); frag.append(row);
+      row.append(hearBtn(s, l), marked(a, d.a, '', 'Groq'), marked(b, d.b, 'g', 'Gemini')); frag.append(row);
     });
-    $('cmpMsg').textContent = `Groq 共 ${total} 字。只有 Groq 有的 ${onlyA} 字，只有 Gemini 有的 ${onlyB} 字。`;
+    $('cmpMsg').textContent = `Groq 共 ${total} 字。只有 Groq 有的 ${onlyA} 字，只有 Gemini 有的 ${onlyB} 字。${lateText()}`;
   }
-  const flat = list => [...list.join('')].map(canon).join(''), A = flat(segs.flatMap(x => x.lines.map(l => l.text))), B = flat(segs.map(x => x.s.alt)), count = (s, w) => s.split([...w].map(canon).join('')).length - 1;
+  const flat = list => [...list.join('')].map(canon).join(''), own = x => x.lines.map(l => l.text).join(''), A = flat(segs.map(x => x.s.src ? x.s.alt : own(x))), B = flat(segs.map(x => x.s.src ? own(x) : x.s.alt)), count = (s, w) => s.split([...w].map(canon).join('')).length - 1;
   const terms = [...new Set(wordsOf(m))].map(w => [w, count(A, w), count(B, w)]).filter(x => x[1] || x[2]);
   $('cmpTerms').hidden = mix || !terms.length; $('cmpTerms').textContent = '你填的詞出現次數（Groq／Gemini）：' + terms.map(x => `${x[0]} ${x[1]}／${x[2]}`).join('、');
   $('cmpRows').replaceChildren(frag); cmpFilter();
 }
+const lateText = () => cmpData.late ? `還有 ${cmpData.late} 段等 Groq 補第二份，這裡先不列。` : '';
 const hearBtn = (s, l) => { const go = el('button', 't', fmt(l.t)); go.title = '聽這一句'; go.onclick = () => playLine(s, l); return go; };
 
 /* ---------- 合併版：AI 只能從兩邊選，沒把握的由使用者確認 ---------- */
-// 套用後的段落：g 是 Groq 原文，lines 是合併版（k 是原文第幾行）；mg 是每一行、每一處選了誰：p 0＝Groq 1＝Gemini 2＝自己輸入(x)，q＝待確認
-const cmpSegs = segs => segs.filter(s => s.status === 'done' && (s.g || s.lines).length);
+// 套用後的段落：g 是合併前的文字（多半是 Groq，src 為 gemini 的是 Gemini），lines 是合併版（k 是原文第幾行）；mg 是每一行、每一處選了誰：p 0＝Groq 1＝Gemini 2＝自己輸入(x)，q＝待確認
+const cmpSegs = segs => segs.filter(s => s.status === 'done' && (s.g || s.lines).length && !(s.src && s.alt == null));
 function baseOf(s, ids) {
   if (!s.g) return s.lines;
   const now = new Map(s.lines.map(l => [l.k, l.s])); let prev = '';
@@ -1687,7 +1789,7 @@ function mixRow(x, k) {
 const mixText = x => x.lines.map((l, k) => ({ ...l, k, text: x.s.mg[k].length ? compose(x.parts[k], x.s.mg[k]) : l.text })).filter(l => l.text);
 function mixCount() {
   const all = cmpData.segs.flatMap(x => x.s.mg.flat()), n = f => all.filter(f).length, left = n(g => g.q), changed = cmpData.m.mixed && cmpData.segs.some(x => mixText(x).map(l => l.text).join('\n') !== x.s.lines.map(l => l.text).join('\n'));
-  $('cmpMsg').textContent = `不同的地方共 ${all.length} 處：用 Groq ${n(g => g.p === 0)} 處、Gemini ${n(g => g.p === 1)} 處${n(g => g.p === 2) ? `、自己輸入 ${n(g => g.p === 2)} 處` : ''}。` + (left ? `還有 ${left} 處待確認。` : '全部確認完了。') + (changed ? '有修改還沒套用，請再按一次「套用合併版」。' : cmpData.m.mixed ? '已套用到逐字稿。' : '');
+  $('cmpMsg').textContent = `不同的地方共 ${all.length} 處：用 Groq ${n(g => g.p === 0)} 處、Gemini ${n(g => g.p === 1)} 處${n(g => g.p === 2) ? `、自己輸入 ${n(g => g.p === 2)} 處` : ''}。` + (left ? `還有 ${left} 處待確認。` : '全部確認完了。') + lateText() + (changed ? '有修改還沒套用，請再按一次「套用合併版」。' : cmpData.m.mixed ? '已套用到逐字稿。' : '');
   return left;
 }
 async function useMix(on) {
@@ -1708,7 +1810,7 @@ async function playLine(s, l) {
   audio.src = audioUrl = URL.createObjectURL(tp.blob()); audio.play().catch(() => {});
 }
 function renderSpk(m, segs, recording) {
-  $('btnCmp').hidden = !m.diarize || !cfg.gemini || recording || !m.ended || !usable(segs).length || segs.some(s => s.status === 'pending'); $('btnCmp').disabled = !!spkState[m.id]?.busy;
+  $('btnCmp').hidden = !(m.diarize || m.relay && usable(segs).every(s => s.alt != null)) || !cfg.gemini || recording || !m.ended || !cmpSegs(segs).length || segs.some(s => s.status === 'pending'); $('btnCmp').disabled = !!spkState[m.id]?.busy;
   const bar = $('spkBar'), st = spkState[m.id] || {}, ids = spkIds(segs), ok = usable(segs), labeled = ok.filter(s => s.spk).length;
   const canRun = !!cfg.gemini && !recording && ok.length && !segs.some(s => s.status === 'pending');
   bar.hidden = !ids.length && !canRun && !st.busy && !st.err;
@@ -1721,8 +1823,8 @@ function renderSpk(m, segs, recording) {
   go.hidden = !canRun || (st.busy && !st.retryAt); go.title = '用 Gemini Transcribe 1 聽錄音標出誰說的，每 13 分鐘錄音用 1 次額度';
   go.onclick = async () => {
     if (st.busy) { st.wake?.(); return; }
-    const all = labeled === ok.length;
-    if (all && !confirm('重新標講者會清掉目前的講者和改過的名字' + (m.mixed ? '，逐字稿也會換回 Groq 原文' : '') + '，並再用一次 Gemini Transcribe 1 額度。要繼續嗎？')) return;
+    const all = labeled === ok.length || m.mixed;
+    if (all && !confirm('重新標講者會清掉目前的講者和改過的名字' + (m.mixed ? ok.some(s => s.src) ? '，逐字稿也會換回合併前的文字' : '，逐字稿也會換回 Groq 原文' : '') + '，並再用一次 Gemini Transcribe 1 額度。要繼續嗎？')) return;
     await patch('meetings', m.id, x => x.diarize = true); speakers(m.id, all);
   };
   if (spkUndo?.mid === m.id && !st.busy) { const u = el('button', 't', '復原'); u.onclick = undoSpk; const n = el('span', 'status', spkUndo.text); n.id = 'spkDone'; frag.append(n, u); }
@@ -1836,7 +1938,7 @@ function zip(files) { // 不壓縮的 ZIP，docx 夠用，免得引入外部套�
 
 /* ---------- 設定 ---------- */
 const gemOpts = () => $('gemOpts').hidden = !$('kGemini').value.trim();
-function openSettings() { $('kGroq').value = cfg.groq; $('kGemini').value = cfg.gemini; $('kModel').value = cfg.model; gemOpts(); $('kGroqMsg').textContent = $('kGeminiMsg').textContent = ''; $('settings').showModal(); }
+function openSettings() { $('kGroq').value = cfg.groq; $('kGemini').value = cfg.gemini; $('kModel').value = cfg.model; $('kRelay').checked = localStorage.getItem('mn.relay') === '1'; gemOpts(); $('kGroqMsg').textContent = $('kGeminiMsg').textContent = ''; $('settings').showModal(); }
 async function testKeys() {
   const check = async (box, name, url, headers) => {
     const out = $(box + 'Msg'); out.className = 'status'; if (!$(box).value.trim()) { out.textContent = name === 'Gemini' ? '未填寫，整理會使用 Groq' : '尚未填寫'; return; }
@@ -1846,6 +1948,8 @@ async function testKeys() {
   await Promise.all([check('kGroq', 'Groq', 'https://api.groq.com/openai/v1/models', { Authorization: 'Bearer ' + $('kGroq').value.trim() }), check('kGemini', 'Gemini', `https://generativelanguage.googleapis.com/v1beta/models/${$('kModel').value}`, { 'x-goog-api-key': $('kGemini').value.trim() })]);
 }
 function saveSettings() {
+  if ($('kGroq').value.trim() !== cfg.groq) { const hits = loadJ('mn.hits', {}); delete hits.Groq; localStorage.setItem('mn.hits', JSON.stringify(hits)); } // 換了金鑰，舊金鑰的額度就不算數
+  localStorage.setItem('mn.relay', $('kRelay').checked ? '1' : '0'); gemUntil = fillUntil = 0;
   for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model2', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
   $('settings').close(); spkSetup(); showQuota(); sttMsg = null; wake(); Object.values(aiState).forEach(st => st.wake?.()); render(); pump(); if (viewId) organize(viewId);
 }
