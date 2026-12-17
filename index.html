@@ -94,6 +94,7 @@ body:has(#setup:not([hidden])) { background-image:url("data:image/svg+xml,%3Csvg
 .seg .play:hover { background:var(--line); }
 .play::before { content:""; width:9px; height:11px; background:var(--ink); clip-path:polygon(12% 0, 100% 50%, 12% 100%); }
 .play.on::before { width:9px; height:10px; clip-path:none; background:none; border:solid var(--ink); border-width:0 3px; }
+.noise { font-size:13px; }
 .line { display:grid; grid-template-columns:60px 1fr; margin:0 -8px; padding:2px 8px; border-radius:18px; }
 .line time { color:var(--gray); font-variant-numeric:tabular-nums; }
 .line.hit { background:#f5e6c6; font-weight:500; }
@@ -113,6 +114,9 @@ label.check input { display:inline; width:auto; min-height:0; margin:0; }
 .switch button { min-height:32px; border-color:transparent; color:var(--gray); }
 .switch button:hover:not([aria-pressed=true]) { background:transparent; color:var(--ink); }
 .switch button[aria-pressed=true] { background:var(--sage); color:#fff; }
+#srcTabs { display:flex; margin:14px 0 4px; background:var(--canvas); }
+#srcTabs button { flex:1; min-height:44px; border-radius:22px; }
+#srcTabs button[aria-pressed=false] { color:var(--ink); }
 
 #out h4 { margin:24px 0 6px; padding-left:10px; border-left:4px solid var(--mustard); font-family:var(--serif); font-size:16px; line-height:1.5; font-weight:600; }
 #out h4:first-child { margin-top:0; }
@@ -180,11 +184,20 @@ dialog label + .hint { margin-top:6px; }
   <section id="setup" class="card">
     <svg class="tiles" viewBox="0 0 112 56" aria-hidden="true"><path fill="#c67b52" d="M0 0h28v28h-14a14 14 0 0 1-14-14z"/><path fill="#e4c486" d="M28 0h56v14a14 14 0 0 1-14 14h-42z"/><circle fill="#dbe8dc" cx="98" cy="14" r="14"/><circle fill="#f0d6cb" cx="42" cy="42" r="14"/><path fill="#6f8371" d="M56 28h28v28h-14a14 14 0 0 1-14-14z"/><path fill="#f0d6cb" d="M84 28h14a14 14 0 0 1 14 14v14h-28z"/></svg>
     <h2>開始新會議</h2>
+    <div class="switch" id="srcTabs" role="group" aria-label="現場錄音或上傳音檔">
+      <button data-src="rec" aria-pressed="true">現場錄音</button>
+      <button data-src="file" aria-pressed="false">上傳音檔</button>
+    </div>
+    <div id="fileBox" hidden>
+      <label>音檔 <small>MP3、M4A、WAV、MP4 等</small><input id="fFile" type="file" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov"></label>
+      <p class="hint">會在這台裝置上切成小段，再送到 Groq 轉文字；有勾「分辨講者」時，也會送給 Google。一個檔案最長約 90 分鐘，更長請先分成幾個檔案；超過 1 小時建議用電腦處理。會議日期會先帶入檔案的時間，請確認是否正確。</p>
+    </div>
     <label>會議日期 <small>自動帶入現在，點一下可以改</small><input id="fDate" type="datetime-local" max="9999-12-31T23:59"></label>
     <label>會議名稱<input id="fTitle" autocomplete="off"></label>
     <label>與會者 <small>填了人名比較不會聽錯，用頓號或逗號分隔</small><input id="fPeople" autocomplete="off"></label>
     <label>專有名詞 <small>案名、廠商、材料等，下次會自動帶入</small><textarea id="fVocab" rows="2"></textarea></label>
     <label id="fSpkL" class="check" hidden><input id="fSpk" type="checkbox">分辨講者 <small>散會後用 Gemini 聽錄音標出誰說的，並依與會者名單對應名字。會多用一次 Gemini 額度，錄音也會送給 Google</small></label>
+    <div id="micBox">
     <label>錄音來源
       <select id="fSource">
         <option value="mic">麥克風（現場會議）</option>
@@ -193,9 +206,10 @@ dialog label + .hint { margin-top:6px; }
     </label>
     <label>麥克風裝置<select id="fMic"><option value="">系統預設麥克風</option></select></label>
     <p id="micHint" class="hint" hidden><button id="btnMics" class="ghost">顯示所有麥克風</button> <span id="micMsg"></span></p>
+    </div>
     <p id="bothHint" class="hint" hidden>按「進入會議」後會跳出分享視窗，請選擇畫面並打開「分享音訊」。建議戴耳機，避免聲音重複。</p>
     <div class="row" style="margin-top:18px"><button id="btnStart" class="primary">進入會議</button><span id="setupMsg" class="status err" role="alert"></span></div>
-    <p class="hint">進去後可以先看音量條試麥克風，按「開始錄音」才會真的錄，中途可以暫停。<span id="setupQuota"></span></p>
+    <p class="hint"><span id="recHint">進去後可以先看音量條試麥克風，按「開始錄音」才會真的錄，中途可以暫停。</span><span id="setupQuota"></span></p>
   </section>
 
   <section id="meeting" hidden>
@@ -428,6 +442,7 @@ function renderTranscript(m, segs, recording) {
     if (s.status === 'pending') h.append(el('span', '', '等待轉錄'));
     if (s.status === 'failed') { const r = el('button', '', '重試'); r.onclick = async () => { await patch('segs', [s.mid, s.idx], x => { x.status = 'pending'; x.err = ''; }); render(); pump(); }; h.append(el('span', 'status err', '失敗：' + s.err), r); }
     if (s.status === 'done' && !s.lines.length) h.append(el('span', '', '沒有偵測到說話聲'));
+    if (s.noise?.length) h.append(el('span', 'noise', `已略過疑似雜音：${s.noise.slice(0, 3).map(x => x.slice(0, 12)).join('、')}${s.noise.length > 3 ? ` 等 ${s.noise.length} 句` : ''}`));
     frag.append(h);
     s.lines.forEach((l, i) => {
       const d = el('div', 'line'), t = el('span');
@@ -497,6 +512,8 @@ function toBlocks(m) {
 }
 
 /* ---------- 會議日期與麥克風清單 ---------- */
+let fileMode = false;  // 新會議選的是「上傳音檔」
+let dateFile = false;   // 會議日期是從音檔帶入的
 let dateEdited = false; // 使用者沒改過，就一直跟著現在的時間走
 const localValue = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 function autoDate() { if (!dateEdited) $('fDate').value = localValue(new Date()); }
@@ -530,6 +547,7 @@ const MIME = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => window.MediaRecor
 async function enterMeeting() {
   $('setupMsg').textContent = '';
   if (!cfg.groq) { openSettings(); return; }
+  if (fileMode) return importFile();
   if (!MIME || !navigator.mediaDevices) { $('setupMsg').textContent = '這個瀏覽器不支援錄音，請用新版 Chrome、Edge 或 Safari，並以 https 開啟。'; return; }
   $('btnStart').disabled = true;
   const streams = [];
@@ -558,6 +576,46 @@ async function enterMeeting() {
     streams.forEach(s => s.getTracks().forEach(t => t.stop()));
     $('setupMsg').textContent = e.name === 'NotAllowedError' ? '沒有取得麥克風或分享權限，請允許後再試。' : e.name === 'NotFoundError' ? '找不到麥克風。' : e.name === 'OverconstrainedError' ? '選取的麥克風已經拔除，請重新選擇。' : e.message; listMics();
   } finally { $('btnStart').disabled = false; }
+}
+/* ---------- 上傳音檔 ---------- */
+function sourceUi() {
+  for (const b of $('srcTabs').children) b.setAttribute('aria-pressed', (b.dataset.src === 'file') === fileMode);
+  $('bothHint').hidden = fileMode || $('fSource').value !== 'both'; $('fileBox').hidden = !fileMode; $('micBox').hidden = $('recHint').hidden = fileMode;
+  $('btnStart').textContent = fileMode ? '開始轉錄' : '進入會議'; $('setupMsg').textContent = '';
+}
+function wav(pcm) { // 16 kHz 單聲道 16-bit
+  const v = new DataView(new ArrayBuffer(44)), s = (o, x) => [...x].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0))), n = pcm.length * 2;
+  s(0, 'RIFF'); v.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); s(36, 'data'); v.setUint32(40, n, true);
+  return new Blob([v, pcm], { type: 'audio/wav' });
+}
+async function importFile() {
+  const file = $('fFile').files[0], msg = $('setupMsg'), lock = on => { for (const b of [$('btnStart'), $('fFile'), ...$('srcTabs').children]) b.disabled = on; }, say = (text, err) => { msg.textContent = text; msg.classList.toggle('err', !!err); };
+  if (!file) { say('請先選擇音檔。', true); return; }
+  lock(true); say('正在讀取音檔，長檔案可能要幾分鐘…');
+  try {
+    let a; try { a = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('讀不到這個檔案的聲音。可能是格式不支援、檔案損壞，或超過約 90 分鐘。請轉成 MP3，或分成較短的檔案再試。'); }
+    const ch = Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)), R = 16000, start = new Date($('fDate').value || file.lastModified).getTime();
+    const m = { id: crypto.randomUUID(), start, ended: start + a.duration * 1000, title: $('fTitle').value.trim() || file.name.replace(/\.[^.]+$/, ''), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), diarize: !!cfg.gemini && $('fSpk').checked };
+    const loud = (from, n) => { let x = 0; for (const c of ch) for (let i = from; i < from + n; i++) x += c[i] * c[i]; return Math.sqrt(x / n / ch.length); };
+    const segs = [], step = R / 10;
+    for (let from = 0; from < a.length;) {
+      // 和錄音一樣，在每段長度的 0.9～1.1 倍之間找最安靜的地方切，避免切斷句子
+      let to = a.length;
+      if (a.length - from > cfg.segSec * 1.1 * R) { let best = Infinity; for (let i = from + Math.round(cfg.segSec * 0.9 * R); i < from + cfg.segSec * 1.1 * R; i += step) { const x = loud(i, step); if (x < best) { best = x; to = i + step / 2; } } }
+      const pcm = new Int16Array(to - from); let max = 0;
+      for (let i = 0; i < pcm.length; i++) { let x = 0; for (const c of ch) x += c[from + i]; pcm[i] = Math.max(-1, Math.min(1, x / ch.length)) * 32767; }
+      for (let i = from; i + step <= to; i += step) max = Math.max(max, loud(i, step));
+      if (pcm.length >= R / 2 || !segs.length) segs.push({ mid: m.id, idx: segs.length, start: from / R, dur: pcm.length / R, blob: wav(pcm), status: max < 0.002 ? 'done' : 'pending', lines: [], err: '' });
+      from = to; await new Promise(r => setTimeout(r)); // 讓畫面有機會更新
+    }
+    // 會議和所有段落一次寫入：中途失敗就什麼都不留
+    await new Promise((ok, no) => { const tx = db.transaction(['meetings', 'segs'], 'readwrite'); tx.objectStore('meetings').add(m); for (const s of segs) tx.objectStore('segs').add(s); tx.oncomplete = ok; tx.onerror = tx.onabort = () => no(tx.error?.name === 'QuotaExceededError' ? new Error('瀏覽器空間不足，存不下這個音檔。請先匯出並刪除舊的會議再試。') : tx.error); });
+    navigator.storage?.persist?.(); localStorage.setItem('mn.vocab', m.vocab);
+    dateFile = dateEdited = false; $('fFile').value = ''; say('');
+    if (viewId) await refreshHistory(); else await show(m.id); // 等待時已經打開別場會議，就不要跳走
+    pump();
+  } catch (e) { say(e.message, true); }
+  finally { lock(false); msg.classList.add('err'); }
 }
 // 線上會議：分開量麥克風和電腦聲音，之後用來認出使用者自己說的話。
 // 用音訊執行緒的事件而不是計時器，分頁切到背景（開著視訊會議時常常如此）也不會被降頻
@@ -692,7 +750,7 @@ document.addEventListener('visibilitychange', () => {
 window.addEventListener('beforeunload', e => { if (rec) e.preventDefault(); });
 
 /* ---------- Groq 轉錄 ---------- */
-const ext = b => b.type.includes('mp4') ? 'm4a' : 'webm';
+const ext = b => b.type.includes('wav') ? 'wav' : b.type.includes('mp4') ? 'm4a' : 'webm';
 class ApiError extends Error { constructor(kind, msg, wait) { super(msg); this.kind = kind; this.wait = wait; } } // kind: key | wait | fatal
 // Groq 沒有把 retry-after 開放給瀏覽器讀，所以也解析錯誤訊息裡的「try again in 7m12.5s」
 function retrySeconds(res, msg, data) {
@@ -815,14 +873,34 @@ function whisperPrompt(m) { // Whisper 提示詞上限 224 tokens，取 120 字�
   let s = ''; for (const w of [m.people, m.vocab].join('、').split(/[、,，\n]+/).map(x => x.trim()).filter(Boolean)) { if (s.length + w.length > 100) break; s += (s ? '、' : '') + w; }
   return '以下是繁體中文的會議錄音。' + (s ? `提到：${s}。` : '');
 }
+// 沒人說話時 Whisper 會憑空生出字（111、222、謝謝觀看），而且它回報的分數是約 30 秒共用一組，混在有人說話的段落裡就擋不掉，
+// 所以直接看錄音：那幾秒的音量從頭到尾都跟底噪差不多，就是沒人說話
+async function quietCheck(blob) {
+  try {
+    const pcm = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await blob.arrayBuffer())).getChannelData(0), vol = []; let y = 0, last = 0;
+    for (let i = 0; i + 800 <= pcm.length; i += 800) { let x = 0; for (let j = i; j < i + 800; j++) { y = 0.93 * (y + pcm[j] - last); last = pcm[j]; x += y * y; } vol.push(Math.sqrt(x / 800)); } // 每 0.05 秒一格；先濾掉約 200Hz 以下的空調、風聲
+    const rank = [...vol].sort((a, b) => a - b), limit = Math.max(rank[Math.floor(vol.length * 0.05)] * 2, rank[Math.floor(vol.length * 0.98)] * 0.005); // 底噪的 2 倍；用比例不用固定值，很小聲的音檔才不會被誤刪
+    return (a, b) => vol.slice(Math.max(0, Math.floor((a - 0.5) * 20)), Math.ceil((b + 0.5) * 20)).filter(v => v > limit).length < 2; // 前後多看 0.5 秒，時間標得不準也不會誤刪；只說一個「好」也有 2 格以上
+  } catch { return () => false; } // 解不開就不判斷，寧可多留
+}
+function looped(s) {
+  const words = s.text.normalize('NFKC').split(/[\s\p{P}]+/u).filter(Boolean), all = words.join(''), same = /^(\d)\1{2,}$/;
+  return same.test(all) || words.length > 0 && words.every(w => same.test(w)) // 整句只有 111、222 這種
+    || s.compression_ratio > 2.4 && /^(.{1,12}?)\1{2,}$/u.test(all); // 同一句一直重複
+}
 async function transcribe(seg, m) {
   const f = new FormData();
   f.append('file', seg.blob, 'audio.' + ext(seg.blob)); f.append('model', STT); f.append('language', 'zh');
   f.append('response_format', 'verbose_json'); f.append('prompt', whisperPrompt(m));
   const d = await call('Groq', 'https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + cfg.groq }, body: f }, 120000);
   useApi('groq', STT, { sec: Math.max(10, d.duration || seg.dur) }); // Groq 每次至少算 10 秒
-  // Whisper 官方的靜音判定：沒人說話時它會憑空生出字
-  return (d.segments || []).filter(s => !(s.no_speech_prob > 0.6 && s.avg_logprob < -1) && s.text.trim()).map(s => ({ t: seg.start + s.start, e: seg.start + s.end, text: s.text.trim() }));
+  const quiet = await quietCheck(seg.blob), lines = [], noise = [];
+  for (const s of d.segments || []) {
+    const text = s.text.trim(); if (!text) continue;
+    if (s.no_speech_prob > 0.6 && s.avg_logprob < -1 || looped(s) || quiet(s.start, s.end)) noise.push(text); // 第一項是 Whisper 官方的靜音判定
+    else lines.push({ t: seg.start + s.start, e: seg.start + s.end, text });
+  }
+  return { lines, noise };
 }
 let wake = () => {}, again = false;
 const nap = sec => new Promise(r => { const t = setTimeout(r, sec * 1000); wake = () => { clearTimeout(t); r(); }; });
@@ -840,9 +918,9 @@ function pump() {
         const m = await getMeeting(seg.mid), key = [seg.mid, seg.idx];
         if (!sttMsg) { sttMsg = { text: '轉錄中…' }; render(); }
         try {
-          const lines = await transcribe(seg, m);
+          const { lines, noise } = await transcribe(seg, m);
           sttMsg = null;
-          await patch('segs', key, s => { s.status = 'done'; s.lines = lines; s.spk = 0; });
+          await patch('segs', key, s => { s.status = 'done'; s.lines = lines; s.noise = noise; s.spk = 0; });
           render(); organize(seg.mid);
         } catch (e) {
           if (e.kind === 'wait') { const at = new Date(Date.now() + e.wait * 1000); sttMsg = { text: `${e.message}，${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())} 再試（錄音已保存）`, err: true }; render(); await nap(e.wait); sttMsg = null; }
@@ -1033,7 +1111,7 @@ const minutesPrompt = ok => PROMPTS.minutes + (hasSpk(ok) ? SPK_NOTE : '');
 const people = m => (m.people || '').split(/[、,，;；\n]+/).map(x => x.trim()).filter(Boolean);
 const letter = n => n < 26 ? String.fromCharCode(65 + n) : letter(Math.floor(n / 26) - 1) + letter(n % 26);
 const nextId = ids => { for (let i = 0; ; i++) if (!ids.includes(letter(i))) return letter(i); };
-const audioType = b => b.type.includes('mp4') ? 'audio/m4a' : 'audio/webm';
+const audioType = b => b.type.includes('wav') ? 'audio/wav' : b.type.includes('mp4') ? 'audio/m4a' : 'audio/webm';
 const b64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => no(r.error); r.readAsDataURL(blob); });
 const needSpeakers = (m, segs) => m.diarize && !!cfg.gemini && !!m.ended && !segs.some(s => s.status === 'pending') && usable(segs).some(s => !s.spk);
 // 線上會議：這一行的時間裡，主要是本機麥克風在出聲，就是使用者自己在說話
@@ -1225,7 +1303,7 @@ $('btnSave').onclick = saveSettings; $('btnCancel').onclick = () => $('settings'
 $('spkOk').onclick = applySpk; $('spkCancel').onclick = () => $('spkDlg').close(); $('spkPick').onchange = spkPickChange;
 $('fSpk').onchange = e => localStorage.setItem('mn.spk', e.target.checked ? '1' : '0');
 $('btnTxt').onclick = exportTxt; $('btnMd').onclick = exportMd; $('btnWord').onclick = exportWord; $('btnRedo').onclick = redo;
-$('fDate').oninput = () => { dateEdited = !!$('fDate').value; autoDate(); };
+$('fDate').oninput = () => { dateFile = false; dateEdited = !!$('fDate').value; autoDate(); };
 $('fDate').onclick = e => { try { e.target.showPicker(); } catch { /* 不支援時用瀏覽器原本的操作 */ } };
 $('btnMics').onclick = askMics; $('fMic').onchange = e => { localStorage.setItem('mn.mic', e.target.value); listMics(); };
 navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (!viewId || rec) listMics(); });
@@ -1243,7 +1321,9 @@ $('btnInstall').onclick = $('btnInstall2').onclick = () => { if (installEvt) { i
 $('btnInstallClose').onclick = () => $('install').close();
 $('btnNew').onclick = () => show(rec ? rec.mid : null);
 $('history').onchange = e => show(e.target.value || (rec ? rec.mid : null));
-$('fSource').onchange = e => $('bothHint').hidden = e.target.value !== 'both';
+$('fSource').onchange = sourceUi;
+$('srcTabs').onclick = e => { const b = e.target.closest('button'); if (!b || (b.dataset.src === 'file') === fileMode) return; fileMode = !fileMode; if (dateFile) dateFile = dateEdited = false; $('fFile').value = ''; sourceUi(); autoDate(); };
+$('fFile').onchange = e => { const f = e.target.files[0]; $('setupMsg').textContent = ''; if (f && (!dateEdited || dateFile)) { $('fDate').value = localValue(new Date(f.lastModified)); dateFile = dateEdited = true; } };
 $('modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.mode; localStorage.setItem('mn.mode', mode); render(); organize(viewId); };
 $('btnDelete').onclick = async () => {
   const id = viewId; if (!confirm('刪除這場會議的錄音、逐字稿和整理結果？刪除後無法復原。')) return;
