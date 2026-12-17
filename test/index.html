@@ -135,6 +135,8 @@ dialog label + .hint { margin-top:6px; }
 #btnQuota.low { background:#f3e2bb; } #btnQuota.out { background:var(--blush); color:var(--ember); }
 #quotaBody h3 { margin:20px 0 4px; font-family:var(--serif); font-size:16px; line-height:1.5; font-weight:600; }
 #quotaBody h3:first-child { margin-top:12px; }
+#longNote { margin:12px 0; } #longNote p { margin:0; } #longNote summary { margin-top:8px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+#longNote table { width:100%; margin:8px 0; border-collapse:collapse; } #longNote th, #longNote td { padding:4px 8px 4px 0; text-align:left; vertical-align:top; font-weight:400; } #longNote th { font-weight:500; }
 .q { display:grid; grid-template-columns:1fr auto; gap:2px 12px; margin:8px 0; font-variant-numeric:tabular-nums; }
 .q > b { font-weight:500; }
 .q > i { grid-column:1/-1; height:6px; border-radius:18px; background:var(--line); overflow:hidden; }
@@ -248,6 +250,13 @@ dialog label + .hint { margin-top:6px; }
 
 <dialog id="quotaDlg">
   <h2>API 剩餘額度</h2>
+  <div id="longNote" class="notice">
+    <p>會議超過 30 分鐘也能轉文字，只是逐字稿會比較晚完成。錄音不會中斷，超過額度的部分先存在這台裝置，額度恢復後自動接著轉。</p>
+    <details><summary>逐字稿要等多久？</summary>
+      <table><tr><th>會議長度</th><th>散會後大約還要等</th></tr><tr><td>30 分鐘內</td><td>很快完成</td></tr><tr><td>1 小時</td><td>30～40 分鐘</td></tr><tr><td>2 小時</td><td>1.5～2 小時</td></tr><tr><td>超過 2 小時</td><td>超過的部分要等到隔天</td></tr></table>
+      <p>以 Groq 免費版、當天還沒用過額度估算。逐字稿全部轉完才會自動整理，請讓網頁開著；關掉的話，在同一台裝置重新打開會接著轉。</p>
+    </details>
+  </div>
   <div id="quotaBody"></div>
   <p class="hint">這裡的用量是這台裝置的瀏覽器自己記的。Groq 有回報剩餘額度，但沒開放給網頁讀；Google 不回報剩餘額度。所以同一把金鑰在別台裝置或別的程式用掉的不會算進來，額度用完時兩家回報的上限和等待時間才是準的。實際用量請看 <a href="https://console.groq.com/settings/limits" target="_blank" rel="noopener noreferrer">Groq 用量頁</a>、<a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">Google AI Studio</a>。</p>
   <div class="row" style="margin-top:18px"><span class="spacer"></span><button id="quotaClose" class="primary">關閉</button></div>
