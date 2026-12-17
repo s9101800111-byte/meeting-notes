@@ -154,6 +154,15 @@ dialog label + .hint { margin-top:6px; }
   input, select, textarea { font-size:16px; } /* iPhone 在小於 16px 的欄位會自動放大畫面 */
 }
 @media (pointer:coarse) { button:not(.t), input, select { min-height:44px; border-radius:22px; } .switch { border-radius:25px; } .seg button { min-height:36px; } .seg .play { width:36px; } button.who { min-height:32px; border-radius:10px; } .line { align-items:baseline; } .t { padding:8px 4px; } }
+/* 觸控裝置不論多寬，錄音中捲動時控制列都留在畫面上 */
+@media (pointer:coarse) and (min-width:821px) { .bar.on { position:sticky; top:0; z-index:1; margin:-24px -24px 16px; padding:12px 24px; background:var(--canvas); border-bottom:1px solid var(--line); } }
+/* 手機橫放、平板直放：時間、音量、麥克風、按鈕排成一行 */
+@media (pointer:coarse) and (min-width:560px) and (max-width:1000px) {
+  .bar.on { gap:8px 12px; } .bar.on h2 { width:100%; font-size:20px; } .bar.on #live { display:contents; } .bar.on .spacer, #liveMsg:empty { display:none; } #liveMsg { width:100%; order:1; }
+  .bar.on #meter { width:64px; height:8px; order:0; } #liveMic { flex:1 1 0; width:auto; min-width:0; max-width:none; order:0; }
+  .pane > .head > .row { gap:8px 6px; } .pane > .head button:not(.t, .who) { padding:0 10px; }
+}
+@media (pointer:coarse) and (max-height:500px) { .bar.on { padding-top:6px; padding-bottom:6px; } .bar.on h2 { display:none; } } /* 手機橫放很矮，會議名稱看上方選單就好 */
 </style>
 </head>
 <body>
