@@ -114,6 +114,9 @@ label.check input { display:inline; width:auto; min-height:0; margin:0; }
 .switch button { min-height:32px; border-color:transparent; color:var(--gray); }
 .switch button:hover:not([aria-pressed=true]) { background:transparent; color:var(--ink); }
 .switch button[aria-pressed=true] { background:var(--sage); color:#fff; }
+#srcTabs { display:flex; margin:14px 0 4px; background:var(--canvas); }
+#srcTabs button { flex:1; min-height:44px; border-radius:22px; }
+#srcTabs button[aria-pressed=false] { color:var(--ink); }
 
 #out h4 { margin:24px 0 6px; padding-left:10px; border-left:4px solid var(--mustard); font-family:var(--serif); font-size:16px; line-height:1.5; font-weight:600; }
 #out h4:first-child { margin-top:0; }
@@ -181,23 +184,26 @@ dialog label + .hint { margin-top:6px; }
   <section id="setup" class="card">
     <svg class="tiles" viewBox="0 0 112 56" aria-hidden="true"><path fill="#c67b52" d="M0 0h28v28h-14a14 14 0 0 1-14-14z"/><path fill="#e4c486" d="M28 0h56v14a14 14 0 0 1-14 14h-42z"/><circle fill="#dbe8dc" cx="98" cy="14" r="14"/><circle fill="#f0d6cb" cx="42" cy="42" r="14"/><path fill="#6f8371" d="M56 28h28v28h-14a14 14 0 0 1-14-14z"/><path fill="#f0d6cb" d="M84 28h14a14 14 0 0 1 14 14v14h-28z"/></svg>
     <h2>開始新會議</h2>
+    <div class="switch" id="srcTabs" role="group" aria-label="現場錄音或上傳音檔">
+      <button data-src="rec" aria-pressed="true">現場錄音</button>
+      <button data-src="file" aria-pressed="false">上傳音檔</button>
+    </div>
+    <div id="fileBox" hidden>
+      <label>音檔 <small>MP3、M4A、WAV、MP4 等</small><input id="fFile" type="file" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov"></label>
+      <p class="hint">會在這台裝置上切成小段，再送到 Groq 轉文字；有勾「分辨講者」時，也會送給 Google。一個檔案最長約 90 分鐘，更長請先分成幾個檔案；超過 1 小時建議用電腦處理。會議日期會先帶入檔案的時間，請確認是否正確。</p>
+    </div>
     <label>會議日期 <small>自動帶入現在，點一下可以改</small><input id="fDate" type="datetime-local" max="9999-12-31T23:59"></label>
     <label>會議名稱<input id="fTitle" autocomplete="off"></label>
     <label>與會者 <small>填了人名比較不會聽錯，用頓號或逗號分隔</small><input id="fPeople" autocomplete="off"></label>
     <label>專有名詞 <small>案名、廠商、材料等，下次會自動帶入</small><textarea id="fVocab" rows="2"></textarea></label>
     <label id="fSpkL" class="check" hidden><input id="fSpk" type="checkbox">分辨講者 <small>散會後用 Gemini 聽錄音標出誰說的，並依與會者名單對應名字。會多用一次 Gemini 額度，錄音也會送給 Google</small></label>
+    <div id="micBox">
     <label>錄音來源
       <select id="fSource">
         <option value="mic">麥克風（現場會議）</option>
         <option value="both">麥克風＋電腦聲音（線上會議）</option>
-        <option value="file">上傳音檔（已經錄好的會議）</option>
       </select>
     </label>
-    <div id="fileBox" hidden>
-      <label>音檔 <small>MP3、M4A、WAV、MP4 等</small><input id="fFile" type="file" accept="audio/*,video/mp4,video/quicktime,.mp3,.m4a,.wav,.aac,.ogg,.opus,.flac,.webm,.mp4,.mov"></label>
-      <p class="hint">會在這台裝置上切成小段，再送到 Groq 轉文字；有勾「分辨講者」時，也會送給 Google。一個檔案最長約 90 分鐘，更長請先分成幾個檔案；超過 1 小時建議用電腦處理。會議日期會先帶入檔案的時間，請確認是否正確。</p>
-    </div>
-    <div id="micBox">
     <label>麥克風裝置<select id="fMic"><option value="">系統預設麥克風</option></select></label>
     <p id="micHint" class="hint" hidden><button id="btnMics" class="ghost">顯示所有麥克風</button> <span id="micMsg"></span></p>
     </div>
@@ -506,6 +512,7 @@ function toBlocks(m) {
 }
 
 /* ---------- 會議日期與麥克風清單 ---------- */
+let fileMode = false;  // 新會議選的是「上傳音檔」
 let dateFile = false;   // 會議日期是從音檔帶入的
 let dateEdited = false; // 使用者沒改過，就一直跟著現在的時間走
 const localValue = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -540,7 +547,7 @@ const MIME = ['audio/webm;codecs=opus', 'audio/mp4'].find(t => window.MediaRecor
 async function enterMeeting() {
   $('setupMsg').textContent = '';
   if (!cfg.groq) { openSettings(); return; }
-  if ($('fSource').value === 'file') return importFile();
+  if (fileMode) return importFile();
   if (!MIME || !navigator.mediaDevices) { $('setupMsg').textContent = '這個瀏覽器不支援錄音，請用新版 Chrome、Edge 或 Safari，並以 https 開啟。'; return; }
   $('btnStart').disabled = true;
   const streams = [];
@@ -572,9 +579,9 @@ async function enterMeeting() {
 }
 /* ---------- 上傳音檔 ---------- */
 function sourceUi() {
-  const v = $('fSource').value, file = v === 'file';
-  $('bothHint').hidden = v !== 'both'; $('fileBox').hidden = !file; $('micBox').hidden = $('recHint').hidden = file;
-  $('btnStart').textContent = file ? '開始轉錄' : '進入會議'; $('setupMsg').textContent = '';
+  for (const b of $('srcTabs').children) b.setAttribute('aria-pressed', (b.dataset.src === 'file') === fileMode);
+  $('bothHint').hidden = fileMode || $('fSource').value !== 'both'; $('fileBox').hidden = !fileMode; $('micBox').hidden = $('recHint').hidden = fileMode;
+  $('btnStart').textContent = fileMode ? '開始轉錄' : '進入會議'; $('setupMsg').textContent = '';
 }
 function wav(pcm) { // 16 kHz 單聲道 16-bit
   const v = new DataView(new ArrayBuffer(44)), s = (o, x) => [...x].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0))), n = pcm.length * 2;
@@ -582,9 +589,9 @@ function wav(pcm) { // 16 kHz 單聲道 16-bit
   return new Blob([v, pcm], { type: 'audio/wav' });
 }
 async function importFile() {
-  const file = $('fFile').files[0], msg = $('setupMsg'), say = (text, err) => { msg.textContent = text; msg.classList.toggle('err', !!err); };
+  const file = $('fFile').files[0], msg = $('setupMsg'), lock = on => { for (const b of [$('btnStart'), $('fFile'), ...$('srcTabs').children]) b.disabled = on; }, say = (text, err) => { msg.textContent = text; msg.classList.toggle('err', !!err); };
   if (!file) { say('請先選擇音檔。', true); return; }
-  $('btnStart').disabled = $('fFile').disabled = $('fSource').disabled = true; say('正在讀取音檔，長檔案可能要幾分鐘…');
+  lock(true); say('正在讀取音檔，長檔案可能要幾分鐘…');
   try {
     let a; try { a = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('讀不到這個檔案的聲音。可能是格式不支援、檔案損壞，或超過約 90 分鐘。請轉成 MP3，或分成較短的檔案再試。'); }
     const ch = Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)), R = 16000, start = new Date($('fDate').value || file.lastModified).getTime();
@@ -608,7 +615,7 @@ async function importFile() {
     if (viewId) await refreshHistory(); else await show(m.id); // 等待時已經打開別場會議，就不要跳走
     pump();
   } catch (e) { say(e.message, true); }
-  finally { $('btnStart').disabled = $('fFile').disabled = $('fSource').disabled = false; msg.classList.add('err'); }
+  finally { lock(false); msg.classList.add('err'); }
 }
 // 線上會議：分開量麥克風和電腦聲音，之後用來認出使用者自己說的話。
 // 用音訊執行緒的事件而不是計時器，分頁切到背景（開著視訊會議時常常如此）也不會被降頻
@@ -1314,7 +1321,8 @@ $('btnInstall').onclick = $('btnInstall2').onclick = () => { if (installEvt) { i
 $('btnInstallClose').onclick = () => $('install').close();
 $('btnNew').onclick = () => show(rec ? rec.mid : null);
 $('history').onchange = e => show(e.target.value || (rec ? rec.mid : null));
-$('fSource').onchange = () => { if (dateFile) dateFile = dateEdited = false; $('fFile').value = ''; sourceUi(); autoDate(); };
+$('fSource').onchange = sourceUi;
+$('srcTabs').onclick = e => { const b = e.target.closest('button'); if (!b || (b.dataset.src === 'file') === fileMode) return; fileMode = !fileMode; if (dateFile) dateFile = dateEdited = false; $('fFile').value = ''; sourceUi(); autoDate(); };
 $('fFile').onchange = e => { const f = e.target.files[0]; $('setupMsg').textContent = ''; if (f && (!dateEdited || dateFile)) { $('fDate').value = localValue(new Date(f.lastModified)); dateFile = dateEdited = true; } };
 $('modes').onclick = e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.mode; localStorage.setItem('mn.mode', mode); render(); organize(viewId); };
 $('btnDelete').onclick = async () => {
