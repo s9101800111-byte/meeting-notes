@@ -94,7 +94,6 @@ body:has(#setup:not([hidden])) { background-image:url("data:image/svg+xml,%3Csvg
 .seg .play:hover { background:var(--line); }
 .play::before { content:""; width:9px; height:11px; background:var(--ink); clip-path:polygon(12% 0, 100% 50%, 12% 100%); }
 .play.on::before { width:9px; height:10px; clip-path:none; background:none; border:solid var(--ink); border-width:0 3px; }
-.noise { font-size:13px; }
 .line { display:grid; grid-template-columns:60px 1fr; margin:0 -8px; padding:2px 8px; border-radius:18px; }
 .line time { color:var(--gray); font-variant-numeric:tabular-nums; }
 .line.hit { background:#f5e6c6; font-weight:500; }
@@ -436,7 +435,6 @@ function renderTranscript(m, segs, recording) {
     if (s.status === 'pending') h.append(el('span', '', '等待轉錄'));
     if (s.status === 'failed') { const r = el('button', '', '重試'); r.onclick = async () => { await patch('segs', [s.mid, s.idx], x => { x.status = 'pending'; x.err = ''; }); render(); pump(); }; h.append(el('span', 'status err', '失敗：' + s.err), r); }
     if (s.status === 'done' && !s.lines.length) h.append(el('span', '', '沒有偵測到說話聲'));
-    if (s.noise?.length) h.append(el('span', 'noise', `已略過疑似雜音：${s.noise.slice(0, 3).map(x => x.slice(0, 12)).join('、')}${s.noise.length > 3 ? ` 等 ${s.noise.length} 句` : ''}`));
     frag.append(h);
     s.lines.forEach((l, i) => {
       const d = el('div', 'line'), t = el('span');
@@ -866,34 +864,14 @@ function whisperPrompt(m) { // Whisper 提示詞上限 224 tokens，取 120 字�
   let s = ''; for (const w of [m.people, m.vocab].join('、').split(/[、,，\n]+/).map(x => x.trim()).filter(Boolean)) { if (s.length + w.length > 100) break; s += (s ? '、' : '') + w; }
   return '以下是繁體中文的會議錄音。' + (s ? `提到：${s}。` : '');
 }
-// 沒人說話時 Whisper 會憑空生出字（111、222、謝謝觀看），而且它回報的分數是約 30 秒共用一組，混在有人說話的段落裡就擋不掉，
-// 所以直接看錄音：那幾秒的音量從頭到尾都跟底噪差不多，就是沒人說話
-async function quietCheck(blob) {
-  try {
-    const pcm = (await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await blob.arrayBuffer())).getChannelData(0), vol = []; let y = 0, last = 0;
-    for (let i = 0; i + 800 <= pcm.length; i += 800) { let x = 0; for (let j = i; j < i + 800; j++) { y = 0.93 * (y + pcm[j] - last); last = pcm[j]; x += y * y; } vol.push(Math.sqrt(x / 800)); } // 每 0.05 秒一格；先濾掉約 200Hz 以下的空調、風聲
-    const rank = [...vol].sort((a, b) => a - b), limit = Math.max(rank[Math.floor(vol.length * 0.05)] * 2, rank[Math.floor(vol.length * 0.98)] * 0.005); // 底噪的 2 倍；用比例不用固定值，很小聲的音檔才不會被誤刪
-    return (a, b) => vol.slice(Math.max(0, Math.floor((a - 0.5) * 20)), Math.ceil((b + 0.5) * 20)).filter(v => v > limit).length < 2; // 前後多看 0.5 秒，時間標得不準也不會誤刪；只說一個「好」也有 2 格以上
-  } catch { return () => false; } // 解不開就不判斷，寧可多留
-}
-function looped(s) {
-  const words = s.text.normalize('NFKC').split(/[\s\p{P}]+/u).filter(Boolean), all = words.join(''), same = /^(\d)\1{2,}$/;
-  return same.test(all) || words.length > 0 && words.every(w => same.test(w)) // 整句只有 111、222 這種
-    || s.compression_ratio > 2.4 && /^(.{1,12}?)\1{2,}$/u.test(all); // 同一句一直重複
-}
 async function transcribe(seg, m) {
   const f = new FormData();
   f.append('file', seg.blob, 'audio.' + ext(seg.blob)); f.append('model', STT); f.append('language', 'zh');
   f.append('response_format', 'verbose_json'); f.append('prompt', whisperPrompt(m));
   const d = await call('Groq', 'https://api.groq.com/openai/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + cfg.groq }, body: f }, 120000);
   useApi('groq', STT, { sec: Math.max(10, d.duration || seg.dur) }); // Groq 每次至少算 10 秒
-  const quiet = await quietCheck(seg.blob), lines = [], noise = [];
-  for (const s of d.segments || []) {
-    const text = s.text.trim(); if (!text) continue;
-    if (s.no_speech_prob > 0.6 && s.avg_logprob < -1 || looped(s) || quiet(s.start, s.end)) noise.push(text); // 第一項是 Whisper 官方的靜音判定
-    else lines.push({ t: seg.start + s.start, e: seg.start + s.end, text });
-  }
-  return { lines, noise };
+  // Whisper 官方的靜音判定：沒人說話時它會憑空生出字
+  return (d.segments || []).filter(s => !(s.no_speech_prob > 0.6 && s.avg_logprob < -1) && s.text.trim()).map(s => ({ t: seg.start + s.start, e: seg.start + s.end, text: s.text.trim() }));
 }
 let wake = () => {}, again = false;
 const nap = sec => new Promise(r => { const t = setTimeout(r, sec * 1000); wake = () => { clearTimeout(t); r(); }; });
@@ -911,9 +889,9 @@ function pump() {
         const m = await getMeeting(seg.mid), key = [seg.mid, seg.idx];
         if (!sttMsg) { sttMsg = { text: '轉錄中…' }; render(); }
         try {
-          const { lines, noise } = await transcribe(seg, m);
+          const lines = await transcribe(seg, m);
           sttMsg = null;
-          await patch('segs', key, s => { s.status = 'done'; s.lines = lines; s.noise = noise; s.spk = 0; });
+          await patch('segs', key, s => { s.status = 'done'; s.lines = lines; s.spk = 0; });
           render(); organize(seg.mid);
         } catch (e) {
           if (e.kind === 'wait') { const at = new Date(Date.now() + e.wait * 1000); sttMsg = { text: `${e.message}，${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())} 再試（錄音已保存）`, err: true }; render(); await nap(e.wait); sttMsg = null; }
