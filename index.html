@@ -4,8 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 金鑰存在瀏覽器裡，所以用 CSP 限制本頁只能連到這兩個 API -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src blob:; connect-src https://api.groq.com https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; manifest-src 'self'; media-src blob:; connect-src https://api.groq.com https://generativelanguage.googleapis.com; base-uri 'none'; form-action 'none'">
 <title>會議紀錄</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-title" content="會議紀錄">
+<meta name="theme-color" content="#fffcf8">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23c67b52'/%3E%3C/svg%3E">
 <style>
 :root {
@@ -57,6 +61,7 @@ body:has(#setup:not([hidden])) { background-image:url("data:image/svg+xml,%3Csvg
 .bar { display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin-bottom:16px; }
 .bar h2 { overflow-wrap:anywhere; }
 #live { gap:12px; }
+#liveMic { width:auto; max-width:260px; margin:0; background-color:var(--paper); }
 #clock { padding:2px 10px; border-radius:18px; background:var(--sage); color:#fff; font-weight:500; font-variant-numeric:tabular-nums; }
 #live[data-st=run] #clock { background:var(--terra); }
 #live[data-st=idle] #clock, #live[data-st=pause] #clock { background:var(--gray); }
@@ -130,6 +135,8 @@ dialog label + .hint { margin-top:6px; }
 #btnQuota.low { background:#f3e2bb; } #btnQuota.out { background:var(--blush); color:var(--ember); }
 #quotaBody h3 { margin:20px 0 4px; font-family:var(--serif); font-size:16px; line-height:1.5; font-weight:600; }
 #quotaBody h3:first-child { margin-top:12px; }
+#longNote { margin:12px 0; } #longNote p { margin:0; } #longNote summary { margin-top:8px; cursor:pointer; text-decoration:underline; text-underline-offset:3px; }
+#longNote table { width:100%; margin:8px 0; border-collapse:collapse; } #longNote th, #longNote td { padding:4px 8px 4px 0; text-align:left; vertical-align:top; font-weight:400; } #longNote th { font-weight:500; }
 .q { display:grid; grid-template-columns:1fr auto; gap:2px 12px; margin:8px 0; font-variant-numeric:tabular-nums; }
 .q > b { font-weight:500; }
 .q > i { grid-column:1/-1; height:6px; border-radius:18px; background:var(--line); overflow:hidden; }
@@ -137,19 +144,34 @@ dialog label + .hint { margin-top:6px; }
 .q.low > i > i { background:var(--mustard); } .q.out > i > i { background:var(--ember); }
 .q > small { grid-column:1/-1; color:var(--gray); font-size:13px; }
 .q.out > small.hit { color:var(--ember); }
+#install h3 { margin:18px 0 4px; font-size:16px; } #install ol { margin:0; padding-left:22px; line-height:1.8; }
 
 @media (max-width:820px) {
-  header { padding:12px 16px; } header h1 { width:100%; } header select { flex:1; min-width:0; }
+  header { padding:12px 16px; } header h1 { flex:1 1 65%; margin:0; } header select { flex:1 1 40%; min-width:0; } #btnInstall { order:-1; } header h1 { order:-2; }
   main { padding:16px; } #setup { margin:0 auto; padding:20px; }
   .cols { grid-template-columns:minmax(0,1fr); } .pane { height:auto; min-height:0; } .pane > .body { max-height:60vh; }
+  .bar.on { position:sticky; top:0; z-index:1; margin:-16px -16px 16px; padding:12px 16px; background:var(--canvas); border-bottom:1px solid var(--line); } /* 錄音中捲動時，時間和結束鈕都留在畫面上 */
+  .bar.on h2 { width:100%; font-size:20px; } #liveMic { max-width:none; width:100%; order:1; }
+  .bar.on { gap:10px 12px; } .bar.on #live { display:contents; } .bar.on #meter { width:100%; height:8px; order:1; } .bar.on .spacer, #liveMsg:empty { display:none; } #liveMsg { width:100%; order:1; }
   input, select, textarea { font-size:16px; } /* iPhone 在小於 16px 的欄位會自動放大畫面 */
 }
+@media (pointer:coarse) { button:not(.t), input, select { min-height:44px; border-radius:22px; } .switch { border-radius:25px; } .seg button { min-height:36px; } .seg .play { width:36px; } button.who { min-height:32px; border-radius:10px; } .line { align-items:baseline; } .t { padding:8px 4px; } }
+/* 觸控裝置不論多寬，錄音中捲動時控制列都留在畫面上 */
+@media (pointer:coarse) and (min-width:821px) { .bar.on { position:sticky; top:0; z-index:1; margin:-24px -24px 16px; padding:12px 24px; background:var(--canvas); border-bottom:1px solid var(--line); } }
+/* 手機橫放、平板直放：時間、音量、麥克風、按鈕排成一行 */
+@media (pointer:coarse) and (min-width:560px) and (max-width:1000px) {
+  .bar.on { gap:8px 12px; } .bar.on h2 { width:100%; font-size:20px; } .bar.on #live { display:contents; } .bar.on .spacer, #liveMsg:empty { display:none; } #liveMsg { width:100%; order:1; }
+  .bar.on #meter { width:64px; height:8px; order:0; } #liveMic { flex:1 1 0; width:auto; min-width:0; max-width:none; order:0; }
+  .pane > .head > .row { gap:8px 6px; } .pane > .head button:not(.t, .who) { padding:0 10px; }
+}
+@media (pointer:coarse) and (max-height:500px) { .bar.on { padding-top:6px; padding-bottom:6px; } .bar.on h2 { display:none; } } /* 手機橫放很矮，會議名稱看上方選單就好 */
 </style>
 </head>
 <body>
 <header>
   <h1>會議紀錄</h1>
   <select id="history" aria-label="過去的會議"></select>
+  <button id="btnInstall" class="ghost" hidden>安裝 APP</button>
   <button id="btnNew" class="ghost">新會議</button>
   <button id="btnQuota" class="ghost" title="看 Groq 和 Gemini 還剩多少額度、何時重置">額度</button>
   <button id="btnSettings" class="ghost">金鑰設定</button>
@@ -177,9 +199,9 @@ dialog label + .hint { margin-top:6px; }
   </section>
 
   <section id="meeting" hidden>
-    <div class="bar">
+    <div class="bar" id="bar">
       <h2 id="mTitle"></h2>
-      <span id="live" class="row" data-st="idle" hidden><span id="clock" title="實際錄到的時間，不含暫停"><span id="recState">未開始</span> <span id="clockT">00:00</span></span><span id="meter" title="音量"><i></i></span><span id="liveMsg" class="status err" role="alert"></span></span>
+      <span id="live" class="row" data-st="idle" hidden><span id="clock" title="實際錄到的時間，不含暫停"><span id="recState">未開始</span> <span id="clockT">00:00</span></span><span id="meter" title="音量"><i></i></span><select id="liveMic" aria-label="錄音中的麥克風" title="錄音中也可以換麥克風"></select><span id="liveMsg" class="status err" role="alert"></span></span>
       <span class="spacer"></span>
       <button id="btnRec" class="primary" hidden>開始錄音</button>
       <button id="btnStop" hidden>結束會議</button>
@@ -211,6 +233,7 @@ dialog label + .hint { margin-top:6px; }
 
 <dialog id="settings">
   <h2>金鑰設定</h2>
+  <p id="installFirst" class="notice" hidden>用手機的話，請先<button id="btnInstall2" class="t">安裝 APP</button>，再到 APP 裡填金鑰。iPhone 的 APP 和 Safari 各存各的，在這裡填的不會帶過去。</p>
   <p class="hint">只要有 Groq 金鑰就能使用。金鑰只存在這台裝置的瀏覽器，只會傳給 Groq 和 Google，請勿在公用電腦上儲存。</p>
   <label>Groq 金鑰（必填，轉錄和整理都會用到）<input id="kGroq" type="password" autocomplete="off" spellcheck="false"></label>
   <p class="hint">還沒有金鑰？<a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">到 Groq 免費申請</a>，登入後建立 API Key，複製貼到上面。 <span id="kGroqMsg" class="status"></span></p>
@@ -227,6 +250,13 @@ dialog label + .hint { margin-top:6px; }
 
 <dialog id="quotaDlg">
   <h2>API 剩餘額度</h2>
+  <div id="longNote" class="notice">
+    <p>會議超過 30 分鐘也能轉文字，只是逐字稿會比較晚完成。錄音不會中斷，超過額度的部分先存在這台裝置，額度恢復後自動接著轉。</p>
+    <details><summary>逐字稿要等多久？</summary>
+      <table><tr><th>會議長度</th><th>散會後大約還要等</th></tr><tr><td>30 分鐘內</td><td>很快完成</td></tr><tr><td>1 小時</td><td>30～40 分鐘</td></tr><tr><td>2 小時</td><td>1.5～2 小時</td></tr><tr><td>超過 2 小時</td><td>超過的部分要等到隔天</td></tr></table>
+      <p>以 Groq 免費版、當天還沒用過額度估算。逐字稿全部轉完才會自動整理，請讓網頁開著；關掉的話，在同一台裝置重新打開會接著轉。</p>
+    </details>
+  </div>
   <div id="quotaBody"></div>
   <p class="hint">這裡的用量是這台裝置的瀏覽器自己記的。Groq 有回報剩餘額度，但沒開放給網頁讀；Google 不回報剩餘額度。所以同一把金鑰在別台裝置或別的程式用掉的不會算進來，額度用完時兩家回報的上限和等待時間才是準的。實際用量請看 <a href="https://console.groq.com/settings/limits" target="_blank" rel="noopener noreferrer">Groq 用量頁</a>、<a href="https://aistudio.google.com/rate-limit" target="_blank" rel="noopener noreferrer">Google AI Studio</a>。</p>
   <div class="row" style="margin-top:18px"><span class="spacer"></span><button id="quotaClose" class="primary">關閉</button></div>
@@ -237,6 +267,17 @@ dialog label + .hint { margin-top:6px; }
   <label id="spkNameL">名字 <small>可以從與會者挑，也可以自己打</small><input id="spkName" list="spkPeople" autocomplete="off"></label>
   <datalist id="spkPeople"></datalist>
   <div class="row" style="margin-top:18px"><span class="spacer"></span><button id="spkCancel">取消</button><button id="spkOk" class="primary">套用</button></div>
+</dialog>
+
+<dialog id="install">
+  <h2>安裝到手機</h2>
+  <p class="hint">裝好後從主畫面的圖示打開，會用手機自己的麥克風錄音。</p>
+  <h3>iPhone</h3>
+  <ol><li>用 Safari 打開這個網頁</li><li>點「分享」，選「加入主畫面」</li><li>從主畫面打開，填入金鑰</li></ol>
+  <h3>Android</h3>
+  <ol><li>用 Chrome 打開這個網頁</li><li>點右上角 ⋮，選「加到主畫面」或「安裝應用程式」</li></ol>
+  <p class="notice">錄音時請讓這個畫面開著。鎖定螢幕、接電話或切到別的 APP，手機可能會暫停錄音；回到這個畫面會自動接著錄，並標出漏掉的時間。</p>
+  <div class="row"><span class="spacer"></span><button id="btnInstallClose" class="primary">知道了</button></div>
 </dialog>
 
 <script>
@@ -367,13 +408,14 @@ async function render() {
   if (id !== viewId || !m) return;
   const recording = rec?.mid === id;
   $('mTitle').textContent = m.title;
-  $('live').hidden = $('btnStop').hidden = $('btnRec').hidden = !recording;
+  $('live').hidden = $('btnStop').hidden = $('btnRec').hidden = !recording; $('bar').classList.toggle('on', recording);
   $('btnDelete').hidden = recording;
   renderTranscript(m, segs, recording); renderSpk(m, segs, recording);
   const waiting = segs.filter(s => s.status === 'pending').length, failed = segs.filter(s => s.status === 'failed').length;
   const st = $('sttStatus');
   st.className = 'status' + (waiting && sttMsg?.err || failed ? ' err' : '');
   st.textContent = waiting ? `還有 ${waiting} 段等待轉錄${sttMsg ? '：' + sttMsg.text : ''}` : failed ? `有 ${failed} 段轉錄失敗，可按「重試」` : recording ? (!rec.t0 ? '按「開始錄音」才會開始錄，現在可以先看音量條試麥克風' : !rec.runAt ? '已暫停，暫停中的聲音不會錄進去，按「繼續錄音」接著錄' : `錄音中，約每 ${Math.max(1, Math.round(cfg.segSec / 60))} 分鐘更新一次`) : segs.length ? '轉錄完成' : '';
+  if (m.lost) st.textContent += `（${lostText(m)}）`;
   for (const b of $('modes').children) b.setAttribute('aria-pressed', b.dataset.mode === mode);
   renderOut(m, segs, recording);
 }
@@ -470,6 +512,13 @@ async function listMics() {
   sel.value = lost || !named ? '' : want;
   $('btnMics').hidden = named; $('micHint').hidden = named && !lost;
   $('micMsg').textContent = lost ? '上次選的麥克風沒有接上，已改用系統預設。' : named ? '' : '需要先允許使用麥克風';
+  showLiveMic();
+}
+function showLiveMic() { // 顯示實際收音的那一支，不是使用者選的那一支
+  if (!rec) return;
+  const live = $('liveMic'), t = rec.mic.getAudioTracks()[0], id = t.getSettings().deviceId;
+  live.replaceChildren(...[...$('fMic').options].map(o => new Option(o.text, o.value)));
+  live.value = [...live.options].some(o => o.value === id) ? id : '';
 }
 async function askMics() {
   try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop()); await listMics(); }
@@ -489,22 +538,22 @@ async function enterMeeting() {
       const s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true, systemAudio: 'include' }); streams.push(s);
       if (!s.getAudioTracks().length) throw new Error('沒有分享到聲音，請重新開始並打開「分享音訊」。');
     }
-    streams.push(await navigator.mediaDevices.getUserMedia({ audio: { ...($('fMic').value && { deviceId: { exact: $('fMic').value } }), echoCancellation: true, noiseSuppression: true, autoGainControl: true } }));
+    const mic = await openMic($('fMic').value); streams.push(mic);
     const ctx = new AudioContext(), dest = ctx.createMediaStreamDestination(), an = ctx.createAnalyser(); an.fftSize = 8192;
     await ctx.resume();
-    for (const s of streams) { const src = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())); src.connect(dest); src.connect(an); }
-    const who = streams.length > 1 ? watchWho(ctx, streams.at(-1), streams[0]) : null;
+    const plug = s => { const src = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())); src.connect(dest); src.connect(an); return src; }, srcs = streams.map(plug);
+    const who = streams.length > 1 ? watchWho(ctx, srcs.at(-1), srcs[0]) : null;
     const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0, diarize: !!cfg.gemini && $('fSpk').checked };
     localStorage.setItem('mn.vocab', m.vocab); const auto = !dateEdited; dateEdited = false;
     await req(store('meetings', 'readwrite').add(m));
     navigator.storage?.persist?.();
     // t0：第一次按「開始錄音」的時間；acc：之前各段實際錄到的秒數；runAt：這次開始錄的時間，暫停中是 0
-    rec = { mid: m.id, t0: 0, acc: 0, runAt: 0, seg: null, auto, streams, ctx, dest, an, buf: new Float32Array(an.fftSize), idx: 0, quiet: 0, lastSound: Date.now(), warn: '', saves: [], who };
+    rec = { mid: m.id, t0: 0, acc: 0, runAt: 0, seg: null, auto, display: streams.filter(s => s !== mic), mic, micSrc: srcs.at(-1), plug, lastNow: Date.now(), lastCtx: ctx.currentTime, gap: null, ctx, dest, an, buf: new Float32Array(an.fftSize), idx: 0, quiet: 0, lastSound: Date.now(), warn: '', saves: [], who };
     // 持有這個 lock 代表「正在錄」，別的分頁才不會把它當成中斷的會議
     navigator.locks.request('rec-' + m.id, () => new Promise(r => rec.release = r));
-    for (const s of streams) for (const t of s.getTracks()) t.addEventListener('ended', () => { if (rec && !rec.stopping) rec.warn = s === streams.at(-1) ? '麥克風已中斷，請結束會議後重新開始' : '電腦聲音已停止分享，目前只錄麥克風'; });
+    for (const s of rec.display) for (const t of s.getTracks()) t.addEventListener('ended', () => { if (rec && !rec.stopping) rec.warn = '電腦聲音已停止分享，目前只錄麥克風'; });
     rec.timer = setInterval(tick, 250); wakeLock();
-    await show(m.id); recUi(); $('btnRec').focus();
+    await show(m.id); recUi(); listMics(); $('btnRec').focus();
   } catch (e) {
     streams.forEach(s => s.getTracks().forEach(t => t.stop()));
     $('setupMsg').textContent = e.name === 'NotAllowedError' ? '沒有取得麥克風或分享權限，請允許後再試。' : e.name === 'NotFoundError' ? '找不到麥克風。' : e.name === 'OverconstrainedError' ? '選取的麥克風已經拔除，請重新選擇。' : e.message; listMics();
@@ -512,9 +561,9 @@ async function enterMeeting() {
 }
 // 線上會議：分開量麥克風和電腦聲音，之後用來認出使用者自己說的話。
 // 用音訊執行緒的事件而不是計時器，分頁切到背景（開著視訊會議時常常如此）也不會被降頻
-function watchWho(ctx, mic, sys) {
+function watchWho(ctx, micSrc, sysSrc) {
   const merge = ctx.createChannelMerger(2), sp = ctx.createScriptProcessor(4096, 2, 1), mute = ctx.createGain(); mute.gain.value = 0;
-  [mic, sys].forEach((s, ch) => { const g = ctx.createGain(); g.channelCount = 1; g.channelCountMode = 'explicit'; ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())).connect(g); g.connect(merge, 0, ch); });
+  const [mic] = [micSrc, sysSrc].map((src, ch) => { const g = ctx.createGain(); g.channelCount = 1; g.channelCountMode = 'explicit'; src.connect(g); g.connect(merge, 0, ch); return g; });
   merge.connect(sp); sp.connect(mute); mute.connect(ctx.destination);
   const rms = a => { let x = 0; for (const v of a) x += v * v; return Math.sqrt(x / a.length); };
   sp.onaudioprocess = e => {
@@ -524,12 +573,50 @@ function watchWho(ctx, mic, sys) {
     const w = seg.who ||= []; while (w.length <= bin) w.push(0);
     w[bin] |= m > 0.01 && m > s * 2 ? 1 : s > 0.01 && s > m * 2 ? 2 : m > 0.01 && s > 0.01 ? 3 : 0; // 1 麥克風、2 電腦聲音、3 同時
   };
-  return sp;
+  return { sp, mic }; // 換麥克風時，新的要接到 mic
+}
+const openMic = id => navigator.mediaDevices.getUserMedia({ audio: { ...(id && { deviceId: { exact: id } }), echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+const micDead = () => { const t = rec.mic.getAudioTracks()[0]; return t.readyState === 'ended' || t.muted || rec.ctx.state !== 'running'; };
+// 錄音中換麥克風：只換來源，錄音器不停
+async function swapMic(id) {
+  const r = rec; if (!r || r.stopping || r.swapping) return false;
+  r.swapping = true;
+  try {
+    const stop = s => s.getTracks().forEach(t => t.stop());
+    if (micDead()) stop(r.mic);
+    const s = await openMic(id);
+    if (rec !== r || r.stopping) { stop(s); return false; }
+    r.micSrc.disconnect(); stop(r.mic); r.mic = s; r.micSrc = r.plug(s); if (r.who) r.micSrc.connect(r.who.mic);
+    r.ctx.resume().catch(() => {}); await listMics(); return true;
+  } finally { r.swapping = false; }
+}
+// 手機鎖屏、來電、切到別的 APP 後，系統可能把麥克風收走，回來時要重新取得
+async function reviveMic() {
+  const id = $('liveMic').value;
+  rec.ctx.resume().catch(() => {});
+  try { await swapMic(id); } catch { if (id) await swapMic('').catch(() => {}); }
+}
+function rollSeg() { const old = rec.seg; rec.seg = newSeg(); rec.quiet = 0; endSeg(old); }
+// 把這次中斷記到會議上（2 秒以上才算），回傳有沒有記
+function flushGap() {
+  const { gap: g, mid } = rec; rec.gap = null;
+  if (!(g?.sec >= 2)) return false;
+  rec.saves.push(patch('meetings', mid, m => (m.lost ||= []).push({ t: g.t, sec: g.sec })).then(render)); return true;
+}
+function watchMic(now) {
+  const r = rec, dt = (now - r.lastNow) / 1000, lag = dt - (r.ctx.currentTime - r.lastCtx), dead = micDead();
+  // 音訊時鐘比實際時間慢，代表中間被系統暫停過。使用者自己按暫停時本來就沒在錄，不算漏錄，但麥克風斷了還是要接回來
+  const lost = !r.runAt ? 0 : dead ? dt : lag > 1.5 ? lag : 0;
+  r.lastNow = now; r.lastCtx = r.ctx.currentTime;
+  if (dead || lost) r.gap ||= { t: 0, sec: 0, tries: 0, next: now };
+  if (lost) { if (!r.gap.sec) r.gap.t = Math.max(0, recTime() - dt); r.gap.sec += lost; }
+  if (dead && document.visibilityState === 'visible' && now >= r.gap.next && r.gap.tries < 5) { r.gap.tries++; r.gap.next = now + 3000; reviveMic(); }
+  if (!dead && r.gap && flushGap() && r.seg) rollSeg(); // 重開一段，後面的時間才對得準
 }
 function newSeg() {
   const r = new MediaRecorder(rec.dest.stream, { mimeType: MIME, audioBitsPerSecond: 32000 }), seg = { r, idx: rec.idx++, mid: rec.mid, start: recTime(), max: 0, ticks: 0 }, chunks = [];
   r.ondataavailable = e => chunks.push(e.data);
-  seg.saved = new Promise(ok => r.onstop = async () => { try { await saveSeg(seg, new Blob(chunks, { type: MIME.split(';')[0] })); } finally { ok(); } });
+  seg.saved = new Promise(ok => r.onstop = async () => { seg.dur ??= recTime() - seg.start; try { await saveSeg(seg, new Blob(chunks, { type: MIME.split(';')[0] })); } finally { ok(); } });
   r.start();
   return seg;
 }
@@ -537,6 +624,7 @@ function newSeg() {
 const recTime = () => rec.acc + (rec.runAt ? (Date.now() - rec.runAt) / 1000 : 0);
 function toggleRec() {
   if (!rec || rec.stopping) return;
+  watchMic(Date.now()); flushGap(); // 中斷的秒數先結清，暫停的時間才不會混進漏錄
   if (rec.runAt) { // 暫停：這一段馬上存檔送去轉錄，繼續時開新的一段
     const seg = rec.seg; rec.seg = null; endSeg(seg); rec.acc = recTime(); rec.runAt = 0;
   } else {
@@ -556,7 +644,7 @@ function recUi() {
   $('clockT').textContent = fmt(recTime());
   render();
 }
-function endSeg(seg) { seg.dur = recTime() - seg.start; rec.saves.push(seg.saved); seg.r.stop(); }
+function endSeg(seg) { seg.dur = recTime() - seg.start; rec.saves.push(seg.saved); if (seg.r.state !== 'inactive') seg.r.stop(); }
 async function saveSeg(seg, blob) {
   if (seg.dur < 0.5) return;
   // 背景分頁的計時器會被降頻，取樣太少時不能判定為靜音
@@ -566,33 +654,41 @@ async function saveSeg(seg, blob) {
   render(); pump();
 }
 function tick() {
+  watchMic(Date.now());
+  if (rec.seg?.r.state === 'inactive') rollSeg(); // 系統自己停掉了錄音器
   const { an, buf, seg } = rec; an.getFloatTimeDomainData(buf);
   let sum = 0; for (const v of buf) sum += v * v;
   const rms = Math.sqrt(sum / buf.length), now = Date.now(), t = recTime();
   $('meter').firstChild.style.width = Math.min(100, rms * 500) + '%'; // 還沒開始也顯示，方便先試麥克風
   $('clockT').textContent = fmt(t);
-  if (!seg) { $('liveMsg').textContent = rec.warn; return; }
+  const warn = rec.gap && (rec.gap.sec >= 1 || !rec.runAt) ? '麥克風中斷，' + (rec.gap.tries < 5 ? '正在重新連接…' : '請換一支麥克風，或結束會議後重新開始') : rec.warn;
+  if (!seg) { $('liveMsg').textContent = warn; return; }
   const age = t - seg.start;
   seg.max = Math.max(seg.max, rms); seg.ticks++;
   rec.quiet = rms < 0.01 ? rec.quiet + 1 : 0;
   if (rms > 0.003) rec.lastSound = now;
-  $('liveMsg').textContent = rec.warn || (now - rec.lastSound > 30000 ? '超過 30 秒沒有聲音，請檢查麥克風' : '');
+  $('liveMsg').textContent = warn || (now - rec.lastSound > 30000 ? '超過 30 秒沒有聲音，請檢查麥克風' : '');
   // 盡量在停頓處切段，避免切斷句子；先開新段再停舊段，中間不漏錄
-  if ((age > cfg.segSec * 0.9 && rec.quiet >= 2) || age > cfg.segSec * 1.1) { rec.seg = newSeg(); rec.quiet = 0; endSeg(seg); }
+  if ((age > cfg.segSec * 0.9 && rec.quiet >= 2) || age > cfg.segSec * 1.1) rollSeg();
 }
 async function stopMeeting() {
   if (!rec || rec.stopping) return;
-  rec.stopping = true; $('btnStop').disabled = $('btnRec').disabled = true; clearInterval(rec.timer);
+  watchMic(Date.now()); rec.stopping = true; $('btnStop').disabled = $('btnRec').disabled = true; clearInterval(rec.timer);
   if (rec.seg) endSeg(rec.seg);
+  flushGap();
   await Promise.all(rec.saves);
-  rec.streams.forEach(s => s.getTracks().forEach(t => t.stop())); rec.ctx.close(); rec.lock?.release(); rec.release?.();
+  [...rec.display, rec.mic].forEach(s => s.getTracks().forEach(t => t.stop())); rec.ctx.close(); rec.lock?.release(); rec.release?.();
   const { mid, t0 } = rec, ms = Date.now() - t0; rec = null; $('btnStop').disabled = $('btnRec').disabled = false;
   if (!t0) { await req(store('meetings', 'readwrite').delete(mid)); await show(null); return; } // 一次都沒錄就結束：不留空的會議
   await patch('meetings', mid, m => m.ended = m.start + ms); // 結束時間含暫停；開始時間可能是使用者指定的
   render(); pump(); organize(mid);
 }
 async function wakeLock() { try { if (rec && document.visibilityState === 'visible') rec.lock = await navigator.wakeLock.request('screen'); } catch { /* 裝置不支援或省電模式，錄音不受影響 */ } }
-document.addEventListener('visibilitychange', wakeLock);
+document.addEventListener('visibilitychange', () => {
+  wakeLock();
+  // 手機切走後網頁可能直接被系統關掉，先把目前這段存起來
+  if (document.hidden && rec && !rec.stopping && matchMedia('(pointer:coarse)').matches && rec.seg && recTime() - rec.seg.start > 3) rollSeg();
+});
 window.addEventListener('beforeunload', e => { if (rec) e.preventDefault(); });
 
 /* ---------- Groq 轉錄 ---------- */
@@ -1054,9 +1150,17 @@ async function applySpk() {
 function spkSetup() { $('fSpkL').hidden = !cfg.gemini; $('fSpk').checked = localStorage.getItem('mn.spk') === '1'; }
 
 /* ---------- 匯出 ---------- */
-function download(data, name) { const a = el('a'), u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'text/plain;charset=utf-8' })); a.href = u; a.download = name.replace(/[\\/:*?"<>|]/g, '_'); a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
+const IOS = 'standalone' in navigator && navigator.maxTouchPoints > 1;
+async function download(data, name) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: 'text/plain;charset=utf-8' }); name = name.replace(/[\\/:*?"<>|]/g, '_');
+  if (IOS && !rec) { // iPhone 的主畫面 APP 沒有下載功能，改用分享選單存檔或傳送
+    const files = [new File([blob], name, { type: blob.type })];
+    if (navigator.canShare?.({ files })) try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = el('a'), u = URL.createObjectURL(blob); a.href = u; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
 const MODE_NAME = { minutes: '會議紀錄', concise: '精簡稿', active: '積極稿' };
-function heading(m) { const a = new Date(m.start), b = m.ended ? new Date(m.ended) : null, hm = d => pad(d.getHours()) + ':' + pad(d.getMinutes()); return [`時間：${a.getFullYear()}/${a.getMonth() + 1}/${a.getDate()} ${hm(a)}${b ? '－' + hm(b) : ''}`, ...(m.people ? ['與會者：' + m.people] : [])]; }
+const lostText = m => '麥克風中斷，漏錄：' + m.lost.map(g => `${fmt(g.t)} 起約 ${g.sec < 60 ? Math.round(g.sec) + ' 秒' : Math.round(g.sec / 60) + ' 分鐘'}`).join('、');
+function heading(m) { const a = new Date(m.start), b = m.ended ? new Date(m.ended) : null, hm = d => pad(d.getHours()) + ':' + pad(d.getMinutes()); return [`時間：${a.getFullYear()}/${a.getMonth() + 1}/${a.getDate()} ${hm(a)}${b ? '－' + hm(b) : ''}`, ...(m.people ? ['與會者：' + m.people] : []), ...(m.lost ? [lostText(m)] : [])]; }
 const fileName = (m, kind, x) => { const d = new Date(m.start); return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${m.title}_${kind}.${x}`; };
 async function exportMd() {
   const m = await getMeeting(viewId), cell = s => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
@@ -1124,7 +1228,19 @@ $('btnTxt').onclick = exportTxt; $('btnMd').onclick = exportMd; $('btnWord').onc
 $('fDate').oninput = () => { dateEdited = !!$('fDate').value; autoDate(); };
 $('fDate').onclick = e => { try { e.target.showPicker(); } catch { /* 不支援時用瀏覽器原本的操作 */ } };
 $('btnMics').onclick = askMics; $('fMic').onchange = e => { localStorage.setItem('mn.mic', e.target.value); listMics(); };
-navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (!viewId) listMics(); });
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (!viewId || rec) listMics(); });
+$('liveMic').onchange = async e => {
+  const id = e.target.value; rec.warn = '';
+  try { if (await swapMic(id)) { localStorage.setItem('mn.mic', id); $('fMic').value = id; } } catch { if (rec) rec.warn = '這支麥克風無法使用，仍用原本的麥克風'; }
+  showLiveMic();
+};
+// 安裝成 APP
+const installed = matchMedia('(display-mode:standalone)').matches || navigator.standalone === true; let installEvt = null;
+$('btnInstall').hidden = installed || location.protocol === 'file:'; $('installFirst').hidden = $('btnInstall').hidden || !matchMedia('(pointer:coarse)').matches;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; });
+window.addEventListener('appinstalled', () => $('btnInstall').hidden = true);
+$('btnInstall').onclick = $('btnInstall2').onclick = () => { if (installEvt) { installEvt.prompt(); installEvt = null; } else $('install').showModal(); };
+$('btnInstallClose').onclick = () => $('install').close();
 $('btnNew').onclick = () => show(rec ? rec.mid : null);
 $('history').onchange = e => show(e.target.value || (rec ? rec.mid : null));
 $('fSource').onchange = e => $('bothHint').hidden = e.target.value !== 'both';
