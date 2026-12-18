@@ -149,9 +149,9 @@ label.check input { display:inline; width:auto; min-height:0; margin:0; }
 #out .edit .add { margin-top:6px; }
 #btnVoice { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
 #btnVoice.on { background:var(--ember); border-color:var(--ember); color:#fff; }
-@media (max-width:820px) { /* 窄畫面整頁一起捲動，按鈕固定在下方，編輯到哪裡都按得到 */
-  #btnVoice { position:fixed; left:50%; bottom:calc(16px + env(safe-area-inset-bottom)); transform:translateX(-50%); z-index:5; min-height:48px; padding:0 22px; background:var(--paper); box-shadow:0 4px 14px rgba(94,66,44,.25); }
-  #out .edit { padding-bottom:72px; }
+@media (max-width:820px) { /* 手機：按鈕留在標題列只顯示圖示；編輯時標題列固定在畫面上方，鍵盤跳出、畫面捲動時仍按得到，也不會蓋住正在輸入的欄位 */
+  #btnVoice { min-width:44px; padding:0 12px; } #btnVoice span { display:none; }
+  .pane.editing { overflow:visible; } .pane.editing > .head { position:sticky; top:0; z-index:2; border-top-left-radius:inherit; border-top-right-radius:inherit; }
 }
 #out .text { margin:0 0 14px; white-space:pre-wrap; }
 #out table { width:100%; border-collapse:collapse; }
@@ -281,7 +281,7 @@ dialog label + .hint { margin-top:6px; }
             </div>
             <h3 id="editTitle" hidden>編輯重點彙整</h3>
             <span class="spacer"></span>
-            <button id="btnVoice" hidden title="先點要插入的位置，按住講話，放開就把講的內容整理成文字放進去">🎤 語音優化輸入</button><button id="btnEditCancel" hidden>取消</button><button id="btnEditSave" class="primary" hidden>儲存</button>
+            <button id="btnVoice" hidden aria-label="語音優化輸入" title="先點要插入的位置，按住講話，放開就把講的內容整理成文字放進去">🎤<span> 語音優化輸入</span></button><button id="btnEditCancel" hidden>取消</button><button id="btnEditSave" class="primary" hidden>儲存</button>
             <button id="btnEdit" hidden>編輯</button><button id="btnWord">Word</button><button id="btnMd">Markdown</button>
           </div>
           <div class="row"><span id="aiStatus" class="status" role="status"></span><button id="btnRedo" class="t">重新整理</button></div>
@@ -560,7 +560,7 @@ function renderOut(m, segs, recording) {
   st.textContent = !cfg.ai ? '尚未設定金鑰' : state.busy ? busyText(state) : state.err ? state.err : recording ? (blocks.length ? `草稿（前 ${used} 段），散會後會自動重新整理` : '散會後自動整理') : segs.some(s => s.status === 'pending') ? '等逐字稿全部轉完後整理' : blocks.length ? (m.old?.[mode] ? '逐字稿換過版本，按「重新整理」才會用上' : used < done ? `已整理 ${used}／${done} 段` : (backup ? '主模型忙線或額度用完，由備援模型整理，請仔細核對' : '整理完成，請核對後再發送')) : '';
   const editing = edit?.mid === m.id; renderAsk(m, segs, recording, state);
   for (const k of ['modes', 'btnWord', 'btnMd']) $(k).hidden = editing;
-  for (const k of ['editTitle', 'btnEditCancel', 'btnEditSave']) $(k).hidden = !editing; $('btnVoice').hidden = !editing || !window.MediaRecorder;
+  for (const k of ['editTitle', 'btnEditCancel', 'btnEditSave']) $(k).hidden = !editing; $('btnVoice').hidden = !editing || !window.MediaRecorder; $('out').closest('.pane').classList.toggle('editing', editing);
   $('btnEdit').hidden = editing || mode !== 'minutes' || !blocks.length || recording; $('btnEdit').disabled = !!state.busy || !!askState[m.id]?.busy;
   if (editing) { $('btnRedo').hidden = $('askBox').hidden = true; st.className = 'status' + (edit.err || edit.vmsg?.err ? ' err' : ''); st.textContent = edit.err || edit.vmsg?.text || '改完按「儲存」。點時間可以對照逐字稿'; return; } // 不重畫，免得蓋掉正在輸入的內容
   $('btnRedo').hidden = !done || (state.busy && !state.retryAt) || !cfg.ai || (mode === 'minutes' && askState[m.id]?.busy); $('btnRedo').textContent = state.retryAt ? '立即重試' : recording ? '現在整理' : '重新整理';
