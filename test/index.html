@@ -367,7 +367,7 @@ const cfg = {
   get gemini() { return localStorage.getItem('mn.gemini') || ''; },
   get model() { return localStorage.getItem('mn.model2') || LITE; }, // 舊的 mn.model 存的是以前的預設值，不沿用
   get ai() { return this.gemini ? 'Gemini' : this.groq ? 'Groq' : ''; }, // 有 Gemini 金鑰才用 Gemini 整理
-  get relay() { return !!this.gemini && localStorage.getItem('mn.relay') === '1'; }, // Groq 額度用完時由 Gemini 接手轉文字
+  get relay() { return !!this.gemini && localStorage.getItem('mn.relay2') !== '0'; }, // 預設開啟；舊的 mn.relay 是預設關閉時存的，不沿用。Groq 額度用完時由 Gemini 接手轉文字
   get segSec() { return +localStorage.getItem('mn.segSec') || 180; },
 };
 
@@ -2045,7 +2045,7 @@ function zip(files) { // 不壓縮的 ZIP，docx 夠用，免得引入外部套�
 
 /* ---------- 設定 ---------- */
 const gemOpts = () => $('gemOpts').hidden = !$('kGemini').value.trim();
-function openSettings() { $('kGroq').value = cfg.groq; $('kGemini').value = cfg.gemini; $('kModel').value = cfg.model; $('kRelay').checked = localStorage.getItem('mn.relay') === '1'; gemOpts(); $('kGroqMsg').textContent = $('kGeminiMsg').textContent = ''; $('settings').showModal(); }
+function openSettings() { $('kGroq').value = cfg.groq; $('kGemini').value = cfg.gemini; $('kModel').value = cfg.model; $('kRelay').checked = localStorage.getItem('mn.relay2') !== '0'; gemOpts(); $('kGroqMsg').textContent = $('kGeminiMsg').textContent = ''; $('settings').showModal(); }
 async function testKeys() {
   const check = async (box, name, url, headers) => {
     const out = $(box + 'Msg'); out.className = 'status'; if (!$(box).value.trim()) { out.textContent = name === 'Gemini' ? '未填寫，整理會使用 Groq' : '尚未填寫'; return; }
@@ -2056,7 +2056,7 @@ async function testKeys() {
 }
 function saveSettings() {
   if ($('kGroq').value.trim() !== cfg.groq) { const hits = loadJ('mn.hits', {}); delete hits.Groq; localStorage.setItem('mn.hits', JSON.stringify(hits)); } // 換了金鑰，舊金鑰的額度就不算數
-  localStorage.setItem('mn.relay', $('kRelay').checked ? '1' : '0'); gemUntil = fillUntil = 0;
+  localStorage.setItem('mn.relay2', $('kRelay').checked ? '1' : '0'); gemUntil = fillUntil = 0;
   for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model2', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
   $('settings').close(); spkSetup(); showQuota(); sttMsg = null; wake(); Object.values(aiState).forEach(st => st.wake?.()); render(); pump(); if (viewId) organize(viewId);
 }
