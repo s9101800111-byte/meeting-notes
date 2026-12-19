@@ -307,7 +307,7 @@ dialog label + .hint { margin-top:6px; }
   <p class="hint">還沒有金鑰？<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">到 Google AI Studio 免費申請</a>，登入後建立 API 金鑰，複製貼到上面。 <span id="kGeminiMsg" class="status"></span></p>
   <div id="gemOpts">
   <label>整理用的 Gemini 模型 <small>分辨講者固定用 Gemini Transcribe 1，同一把金鑰就能用</small>
-    <select id="kModel"><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（免費次數較多）</option><option value="gemini-4-hydrogen">Gemini 4 Hydrogen（品質較好，免費次數較少）</option></select>
+    <select id="kModel"><option value="gemini-4-hydrogen">Gemini 4 Hydrogen（預設，品質較好，免費次數較少）</option><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（免費次數較多）</option></select>
   </label>
   <label class="check"><input id="kRelay" type="checkbox">Groq 額度用完時，改用 Gemini 轉文字 <small>Groq 回報額度用完，或依這台裝置記的用量要等 3 分鐘以上時，先交給 Gemini 轉。逐字稿不中斷，Groq 恢復後再自動補一份，兩份都好了，有勾分辨講者的會議會自動合併，其他可以按「合併逐字稿」。</small></label>
   <p class="notice">如果是機密會議使用，建議使用付費金鑰。</p>
@@ -371,7 +371,7 @@ const LITE = 'gemini-3.5-flash-lite', BEST = 'gemini-4-hydrogen';
 const cfg = {
   get groq() { return localStorage.getItem('mn.groq') || ''; },
   get gemini() { return localStorage.getItem('mn.gemini') || ''; },
-  get model() { return localStorage.getItem('mn.model2') || LITE; }, // 舊的 mn.model 存的是以前的預設值，不沿用
+  get model() { return localStorage.getItem('mn.model3') || BEST; }, // 預設改成 Hydrogen；舊的 mn.model、mn.model2 存的多半是以前的預設值（儲存設定時一定會寫入），不沿用。Hydrogen 忙線或額度用完會自動改用 Flash-Lite
   get ai() { return this.gemini ? 'Gemini' : this.groq ? 'Groq' : ''; }, // 有 Gemini 金鑰才用 Gemini 整理
   get relay() { return !!this.gemini && localStorage.getItem('mn.relay2') !== '0'; }, // 預設開啟；舊的 mn.relay 是預設關閉時存的，不沿用。Groq 額度用完時由 Gemini 接手轉文字
   get segSec() { return +localStorage.getItem('mn.segSec') || 180; },
@@ -2317,7 +2317,7 @@ async function testKeys() {
 function saveSettings() {
   if ($('kGroq').value.trim() !== cfg.groq) { const hits = loadJ('mn.hits', {}); delete hits.Groq; localStorage.setItem('mn.hits', JSON.stringify(hits)); } // 換了金鑰，舊金鑰的額度就不算數
   localStorage.setItem('mn.relay2', $('kRelay').checked ? '1' : '0'); gemUntil = fillUntil = 0;
-  for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model2', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
+  for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model3', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
   $('settings').close(); spkSetup(); showQuota(); sttMsg = null; wake(); Object.values(aiState).forEach(st => st.wake?.()); render(); pump(); if (viewId) organize(viewId);
 }
 
