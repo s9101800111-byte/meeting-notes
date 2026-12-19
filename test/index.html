@@ -307,7 +307,7 @@ dialog label + .hint { margin-top:6px; }
   <p class="hint">還沒有金鑰？<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">到 Google AI Studio 免費申請</a>，登入後建立 API 金鑰，複製貼到上面。 <span id="kGeminiMsg" class="status"></span></p>
   <div id="gemOpts">
   <label>整理用的 Gemini 模型 <small>分辨講者固定用 Gemini Transcribe 1，同一把金鑰就能用</small>
-    <select id="kModel"><option value="gemini-4-hydrogen">Gemini 4 Hydrogen（預設，品質較好，免費次數較少）</option><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（免費次數較多）</option></select>
+    <select id="kModel"><option value="gemini-helium">Gemini Helium（預設，最新，品質和速度最好）</option><option value="gemini-4-hydrogen">Gemini 4 Hydrogen（品質較好，免費次數較少）</option><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（免費次數較多）</option></select>
   </label>
   <label class="check"><input id="kRelay" type="checkbox">Groq 額度用完時，改用 Gemini 轉文字 <small>Groq 回報額度用完，或依這台裝置記的用量要等 3 分鐘以上時，先交給 Gemini 轉。逐字稿不中斷，Groq 恢復後再自動補一份，兩份都好了，有勾分辨講者的會議會自動合併，其他可以按「合併逐字稿」。</small></label>
   <p class="notice">如果是機密會議使用，建議使用付費金鑰。</p>
@@ -367,11 +367,12 @@ const pad = n => String(n).padStart(2, '0');
 const fmt = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600); return (h ? h + ':' : '') + pad(Math.floor(s % 3600 / 60)) + ':' + pad(s % 60); };
 // AI 抄時間時可能帶括號、全形冒號或寫成一段範圍，取第一個時間
 const parseTime = t => { const x = String(t ?? '').replace(/：/g, ':').match(/\d+(:\d{1,2}){1,2}/); return x ? x[0].split(':').reduce((a, b) => a * 60 + +b, 0) : null; };
-const LITE = 'gemini-3.5-flash-lite', BEST = 'gemini-4-hydrogen';
+const LITE = 'gemini-3.5-flash-lite', BEST = 'gemini-4-hydrogen', HELIUM = 'gemini-helium'; // Helium：Google 2026/12/18 發表，Hydrogen 的接班；模型名稱依 Google AI Studio 價格頁
+const CHAIN = [HELIUM, BEST, LITE]; // 忙線或額度用完時依序換下一個
 const cfg = {
   get groq() { return localStorage.getItem('mn.groq') || ''; },
   get gemini() { return localStorage.getItem('mn.gemini') || ''; },
-  get model() { return localStorage.getItem('mn.model3') || BEST; }, // 預設改成 Hydrogen；舊的 mn.model、mn.model2 存的多半是以前的預設值（儲存設定時一定會寫入），不沿用。Hydrogen 忙線或額度用完會自動改用 Flash-Lite
+  get model() { return localStorage.getItem('mn.model4') || HELIUM; }, // 預設改成 Helium；舊的 mn.model～mn.model3 存的多半是以前的預設值（儲存設定時一定會寫入），不沿用。忙線或額度用完依 CHAIN 換下一個
   get ai() { return this.gemini ? 'Gemini' : this.groq ? 'Groq' : ''; }, // 有 Gemini 金鑰才用 Gemini 整理
   get relay() { return !!this.gemini && localStorage.getItem('mn.relay2') !== '0'; }, // 預設開啟；舊的 mn.relay 是預設關閉時存的，不沿用。Groq 額度用完時由 Gemini 接手轉文字
   get segSec() { return +localStorage.getItem('mn.segSec') || 180; },
@@ -1030,7 +1031,7 @@ function quotaBody(q) {
   f.append(el('h3', '', 'Gemini 整理與分辨講者'));
   if (!cfg.gemini) f.append(el('p', 'hint', '尚未設定 Gemini 金鑰，整理會改用 Groq'));
   else {
-    const models = [...new Set([cfg.model, cfg.model === LITE ? BEST : LITE, SPK_MODEL, ...Object.keys(q.gem)])], hh = q.gemHit;
+    const models = [...new Set([cfg.model, ...CHAIN, SPK_MODEL, ...Object.keys(q.gem)])], hh = q.gemHit;
     for (const m of models) f.append(qRow(m === SPK_MODEL ? m + (cfg.relay ? '（分辨講者、轉文字）' : '（分辨講者）') : m, q.gem[m] || 0, q.lims[m]?.RPD || (m === SPK_MODEL ? 300 : 0), '次（今天）', q.lims[m]?.RPD ? 'Google 回報的每天上限' : m === SPK_MODEL ? '免費版每天上限（Google 官方文件）' : '每天上限依帳號而定，Google 回報後會顯示在這裡', hh && hh.model === m ? `Google 回報額度用完${hh.limit ? `（${hh.metric === 'RPD' ? '每天' : '每分鐘'}上限 ${hh.limit}）` : ''}，${clockAt(hh.until)} 可以再用` : ''));
     if (hh && !models.includes(hh.model)) f.append(el('p', 'status err', `Google 回報額度用完，${clockAt(hh.until)} 可以再用`));
     f.append(el('p', 'hint', `每天的次數在 ${clockAt(q.reset)} 重置（美國太平洋時間午夜），還有 ${inMin(q.reset)}。`));
@@ -1204,9 +1205,19 @@ function pump() {
 
 /* ---------- Gemini 整理 ---------- */
 // 主模型忙線、額度用完或逾時，立刻改用備援模型，不讓使用者乾等
+// Helium 剛上線：這把金鑰用不了（找不到模型、沒權限、不支援某個參數）也直接換 Hydrogen，這次開著網頁期間不再試
+let heliumOff = '';
 async function gemini(system, text, level, schema, model = cfg.model, timeout) {
-  try { return { out: await askGemini(model, system, text, level, schema, timeout), backup: false }; }
-  catch (e) { if (e.kind !== 'wait') throw e; return { out: await askGemini(model === LITE ? BEST : LITE, system, text, level, schema, timeout), backup: true }; }
+  const list = [model, ...CHAIN.filter(x => x !== model)].filter(x => x !== HELIUM || !heliumOff); let err;
+  for (const [i, m] of list.entries()) {
+    try { const out = await askGemini(m, system, text, level, schema, timeout); return { out, backup: m !== (model === HELIUM && heliumOff ? BEST : model), used: m }; } // Helium 用不了時，Hydrogen 不算備援
+    catch (e) {
+      err = e;
+      if (m === HELIUM && e.kind !== 'wait') { heliumOff = e.message; continue; }
+      if (e.kind !== 'wait') throw e;
+    }
+  }
+  throw err;
 }
 async function askGemini(model, system, input, level, schema, timeout = 90000) { // input：文字，或是含音檔的 parts
   const body = { system_instruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: typeof input === 'string' ? [{ text: input }] : input }], generationConfig: { thinkingConfig: { thinkingLevel: level } } };
@@ -1854,10 +1865,10 @@ function autoMix(mid, show) {
     try {
       for (const x of list) if (!x.s.mg && !x.parts.flatMap(spots).length) x.s.mg = x.parts.map(() => []); // 兩份一樣，不用問
       await put(list.filter(x => x.s.mg));
-      let model = BEST;
+      let model = HELIUM;
       for (const batch of mixBatches(list.filter(x => !x.s.mg))) {
         for (let tries = 0; ;) {
-          try { if (await mixBatch(m, batch, model)) model = LITE; break; } // 主模型忙線或額度用完，後面直接用備援
+          try { model = await mixBatch(m, batch, model); break; } // 忙線或額度用完就換下一個模型，後面幾批直接從那個開始
           catch (e) { if (e.kind !== 'wait' || ++tries > 2 || e.wait > 90) throw e; await new Promise(ok => setTimeout(ok, e.wait * 1000)); }
         }
         await put(batch);
@@ -2097,17 +2108,17 @@ function mixBatches(list) {
   for (const x of list) { const k = x.parts.flatMap(spots).length, z = x.lines.reduce((a, l) => a + l.text.length, 0) + x.s.alt.length; if (!out.length || n + k > 250 || size + z > 8000) { out.push([]); n = size = 0; } out.at(-1).push(x); n += k; size += z; }
   return out.filter(b => b.some(x => x.parts.flatMap(spots).length));
 }
-async function mixBatch(m, batch, model) {
+async function mixBatch(m, batch, model) { // 回傳實際用的模型，下一批從它開始
   const all = [], safe = s => s.replace(/[{}|]/g, ' '), words = wordsOf(m);
   const text = batch.flatMap(x => x.parts.map((ps, k) => `[${fmt(x.lines[k].t)}] ` + ps.map(p => p.s != null ? safe(p.s) : `{${all.push(p)}|${safe(p.a)}|${safe(p.b)}}${p.a ? p.at : p.bt}`).join(''))).join('\n');
-  const { out, backup } = await gemini(MIX_PROMPT, `${words.length ? `與會者和專有名詞：${words.join('、')}\n\n` : ''}<transcript>\n${text}\n</transcript>`, 'MEDIUM', MIX_SCHEMA, model, 180000), got = {};
+  const { out, used } = await gemini(MIX_PROMPT, `${words.length ? `與會者和專有名詞：${words.join('、')}\n\n` : ''}<transcript>\n${text}\n</transcript>`, 'MEDIUM', MIX_SCHEMA, model, 180000), got = {};
   for (const y of JSON.parse(out).picks) { const k = /^\s*(\d+)\s*([AB])\s*(\?|？)?\s*$/i.exec(y); if (k) got[k[1]] = { p: +(k[2].toUpperCase() === 'B'), q: k[3] ? 1 : 0 }; }
   let id = 0;
   for (const x of batch) {
     const mg = x.parts.map(ps => spots(ps).map(p => { const g = got[++id] || { p: 0, q: 1 }; return p.solo ? { p: p.a ? 0 : 1, q: 1 } : { p: g.p, q: +(g.q || p.ask) }; })); // 整句只有一邊有：先保留，等使用者聽過再決定
     await patch('segs', [m.id, x.s.idx], s => { s.mg = mg; }); x.s.mg = mg;
   }
-  return backup;
+  return used;
 }
 async function makeMix() {
   const mid = cmpMid, { m, segs } = cmpData, say = (text, err) => { if (cmpMid === mid) { $('cmpMsg').textContent = text; $('cmpMsg').classList.toggle('err', !!err); } };
@@ -2116,10 +2127,10 @@ async function makeMix() {
   let step = '', since = Date.now(), fail = ''; const tick = setInterval(() => say(`${step} ${Math.floor((Date.now() - since) / 1000)} 秒`), 1000);
   try {
     const none = segs.filter(x => !x.s.mg && !x.parts.flatMap(spots).length); for (const x of none) { x.s.mg = x.parts.map(() => []); await patch('segs', [mid, x.s.idx], s => { s.mg = x.s.mg; }); }
-    const todo = mixBatches(segs.filter(x => !x.s.mg)); let model = BEST;
+    const todo = mixBatches(segs.filter(x => !x.s.mg)); let model = HELIUM;
     for (const [i, b] of todo.entries()) for (let tries = 0; ;) {
       step = `Gemini 選字中…第 ${i + 1}／${todo.length} 次，每次可能要一兩分鐘，請不要關掉網頁。`; since = Date.now(); say(step); setProg('mix', i, todo.length, 60e3);
-      try { if (await mixBatch(m, b, model)) model = LITE; break; } // 主模型忙線或額度用完，後面直接用備援，不再等一次
+      try { model = await mixBatch(m, b, model); break; } // 忙線或額度用完就換下一個模型，後面幾批直接從那個開始，不再等一次
       catch (e) {
         if (e.kind !== 'wait' || ++tries > 2 || e.wait > 90) throw e;
         step = `${e.message}，${e.wait} 秒後自動重試。已等`; since = Date.now(); say(step); await new Promise(ok => setTimeout(ok, e.wait * 1000));
@@ -2310,14 +2321,18 @@ async function testKeys() {
   const check = async (box, name, url, headers) => {
     const out = $(box + 'Msg'); out.className = 'status'; if (!$(box).value.trim()) { out.textContent = name === 'Gemini' ? '未填寫，整理會使用 Groq' : '尚未填寫'; return; }
     out.textContent = '測試中…';
-    try { await call(name, url, { headers }, 15000); out.textContent = '✓ 可以使用'; } catch (e) { out.className = 'status err'; out.textContent = e.kind === 'key' ? '金鑰無效' : e.message; }
+    try { await call(name, url, { headers }, 15000); out.textContent = '✓ 可以使用'; }
+    catch (e) {
+      if (name === 'Gemini' && url.endsWith('/' + HELIUM)) try { await call(name, url.replace(HELIUM, BEST), { headers }, 15000); out.textContent = '✓ 可以使用（這把金鑰目前用不了 Helium，會自動改用 Hydrogen）'; return; } catch { /* 金鑰本身有問題，照下面顯示 */ }
+      out.className = 'status err'; out.textContent = e.kind === 'key' ? '金鑰無效' : e.message;
+    }
   };
   await Promise.all([check('kGroq', 'Groq', 'https://api.groq.com/openai/v1/models', { Authorization: 'Bearer ' + $('kGroq').value.trim() }), check('kGemini', 'Gemini', `https://generativelanguage.googleapis.com/v1beta/models/${$('kModel').value}`, { 'x-goog-api-key': $('kGemini').value.trim() })]);
 }
 function saveSettings() {
   if ($('kGroq').value.trim() !== cfg.groq) { const hits = loadJ('mn.hits', {}); delete hits.Groq; localStorage.setItem('mn.hits', JSON.stringify(hits)); } // 換了金鑰，舊金鑰的額度就不算數
   localStorage.setItem('mn.relay2', $('kRelay').checked ? '1' : '0'); gemUntil = fillUntil = 0;
-  for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model3', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
+  for (const [k, box] of [['groq', 'kGroq'], ['gemini', 'kGemini'], ['model4', 'kModel']]) { const v = $(box).value.trim(); v ? localStorage.setItem('mn.' + k, v) : localStorage.removeItem('mn.' + k); }
   $('settings').close(); spkSetup(); showQuota(); sttMsg = null; wake(); Object.values(aiState).forEach(st => st.wake?.()); render(); pump(); if (viewId) organize(viewId);
 }
 
