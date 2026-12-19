@@ -240,7 +240,7 @@ dialog label + .hint { margin-top:6px; }
     <label>主持人 <small>選填</small><input id="fHost" autocomplete="off"></label>
     <label>與會人員 <small>填了人名比較不會聽錯，用頓號或逗號分隔</small><input id="fPeople" autocomplete="off"></label>
     <label>專有名詞 <small>案名、廠商、材料等，下次會自動帶入</small><textarea id="fVocab" rows="2"></textarea></label>
-    <label id="fSpkL" class="check" hidden><input id="fSpk" type="checkbox">分辨講者 <small>散會後改用 Gemini Transcribe 1 聽錄音，標出誰說的，並依與會人員名單推測名字。最多 8 人，錄音也會送給 Google；每小時錄音約上傳 150 MB，手機建議連 Wi-Fi</small></label>
+    <label id="fSpkL" class="check" hidden><input id="fSpk" type="checkbox">分辨講者 <small>錄音中每約 12 分鐘就用 Gemini Transcribe 1 聽一批錄音，標出誰說的並轉第二份文字，再自動和 Groq 的文字合併選字；散會後只剩最後一批，並依與會人員名單推測名字。最多 8 人，錄音也會送給 Google；每小時錄音約上傳 150 MB，手機建議連 Wi-Fi</small></label>
     <div id="micBox">
     <label>錄音來源
       <select id="fSource">
@@ -644,7 +644,7 @@ async function enterMeeting() {
     await ctx.resume();
     const plug = s => { const src = ctx.createMediaStreamSource(new MediaStream(s.getAudioTracks())); src.connect(dest); src.connect(an); return src; }, srcs = streams.map(plug);
     const who = streams.length > 1 ? watchWho(ctx, srcs.at(-1), srcs[0]) : null;
-    const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, place: $('fPlace').value.trim(), host: $('fHost').value.trim(), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0, diarize: !!cfg.gemini && $('fSpk').checked };
+    const now = dateEdited && $('fDate').value ? new Date($('fDate').value) : new Date(), m = { id: crypto.randomUUID(), start: now.getTime(), title: $('fTitle').value.trim() || `${now.getMonth() + 1}/${now.getDate()} 會議`, place: $('fPlace').value.trim(), host: $('fHost').value.trim(), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), ended: 0, diarize: !!cfg.gemini && $('fSpk').checked }; if (m.diarize) m.early = m.autoMix = 1; // early：錄音中就分批標講者；autoMix：每批標完自動合併
     localStorage.setItem('mn.vocab', m.vocab); const auto = !dateEdited; dateEdited = false;
     await req(store('meetings', 'readwrite').add(m)); clearInfo();
     navigator.storage?.persist?.();
@@ -680,7 +680,7 @@ async function importFile() {
   try {
     let a; try { a = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await file.arrayBuffer()); } catch { throw new Error('讀不到這個檔案的聲音。可能是格式不支援、檔案損壞，或超過約 90 分鐘。請轉成 MP3，或分成較短的檔案再試。'); }
     const ch = Array.from({ length: a.numberOfChannels }, (_, i) => a.getChannelData(i)), R = 16000, start = new Date($('fDate').value || file.lastModified).getTime();
-    const m = { id: crypto.randomUUID(), start, ended: start + a.duration * 1000, title: $('fTitle').value.trim() || file.name.replace(/\.[^.]+$/, ''), place: $('fPlace').value.trim(), host: $('fHost').value.trim(), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), diarize: !!cfg.gemini && $('fSpk').checked };
+    const m = { id: crypto.randomUUID(), start, ended: start + a.duration * 1000, title: $('fTitle').value.trim() || file.name.replace(/\.[^.]+$/, ''), place: $('fPlace').value.trim(), host: $('fHost').value.trim(), people: $('fPeople').value.trim(), vocab: $('fVocab').value.trim(), diarize: !!cfg.gemini && $('fSpk').checked }; if (m.diarize) m.early = m.autoMix = 1;
     const loud = (from, n) => { let x = 0; for (const c of ch) for (let i = from; i < from + n; i++) x += c[i] * c[i]; return Math.sqrt(x / n / ch.length); };
     const segs = [], step = R / 10;
     for (let from = 0; from < a.length;) {
@@ -1079,7 +1079,7 @@ function linesOf(words, s) {
   return rows.map((r, i) => ({ t: fit(r[0].a), e: fit(r.at(-1).b), text: text[i].trim(), spk: r[0].spk })).filter(l => /[^\s\p{P}]/u.test(l.text)).sort((a, b) => a.t - b.t);
 }
 async function relay(m, todo) {
-  if (m.diarize) await labelBatch(m, usable(await getSegs(m.id)), {}, todo); // 同一次就標好講者，不另外用額度
+  if (m.diarize) await spkLock(m.id, async () => labelBatch(m, usable(await getSegs(m.id)), {}, todo)); // 同一次就標好講者，不另外用額度
   else {
     const batch = nextBatch(todo), heard = await hearSegs(m, batch);
     for (const [i, s] of batch.entries()) await patch('segs', [s.mid, s.idx], x => { x.status = 'done'; x.src = 'gemini'; x.spk = 0; x.lines = linesOf(heard[i], s).map(({ spk, ...l }) => l); });
@@ -1140,7 +1140,7 @@ function pump() {
             sttMsg = { text: 'Groq 額度用完，改由 Gemini 轉錄中…' }; render();
             try { await relay(await getMeeting(first.mid), todo); }
             catch (e) { if (e.kind === 'wait' || e.kind === 'key') gemFail(e); else for (const s of nextBatch(todo)) await patch('segs', [s.mid, s.idx], x => { x.noGem = 1; }); }
-            sttMsg = null; render(); organize(first.mid);
+            sttMsg = null; render(); bgSpk(first.mid); organize(first.mid);
           }
           continue;
         }
@@ -1150,7 +1150,7 @@ function pump() {
           const { lines, noise } = await transcribe(seg, m);
           sttMsg = null;
           await patch('segs', key, s => { s.status = 'done'; s.lines = lines; s.noise = noise; s.spk = 0; });
-          render(); organize(seg.mid);
+          render(); bgSpk(seg.mid); organize(seg.mid);
         } catch (e) {
           if (e.kind === 'wait') { sttMsg = null; if (!(e.quota && groqOut())) await hold(e.message, Date.now() + e.wait * 1000); }
           else if (e.kind === 'key') { sttMsg = { text: e.message, err: true }; render(); return; }
@@ -1249,6 +1249,7 @@ async function organize(mid, force) {
   if (st.busy) { st.again = true; return; }
   st.busy = true; st.err = st.step = ''; st.soft = false; st.retryAt = 0; st.since = Date.now();
   try {
+    let mixTried = false;
     for (let tries = 0; ;) {
       const m = await getMeeting(mid); if (!m) return;
       const segs = await getSegs(mid), live = !m.ended;
@@ -1256,6 +1257,12 @@ async function organize(mid, force) {
       if (!force && (live || segs.some(s => s.status === 'pending'))) break;
       // 有勾分辨講者：先標好講者，整理時才用得上名字，也不用整理兩次
       if (needSpeakers(m, segs) && !spkState[mid]?.err) { st.step = '（先標講者）'; render(); await speakers(mid); st.step = ''; if (!spkState[mid]?.err) continue; }
+      // 錄音中沒合併到的（最後一批、錄音中失敗的）先合併，會議紀錄才用合併後的文字
+      if (!live && !mixTried && !segs.some(s => s.status === 'pending') && mixable(m, segs).length) {
+        mixTried = true; st.step = '（先合併逐字稿）'; render();
+        try { await autoMix(mid); } catch (e) { (bgState[mid] ||= {}).mixFail = e.message; }
+        st.step = ''; continue;
+      }
       try {
         const worked = md === 'minutes' ? await (cfg.gemini ? doMinutes(m, segs, live, force) : doMinutesGroq(m, segs, force, st)) : await doClean(m, segs, md, st);
         if (!worked) break;
@@ -1609,10 +1616,9 @@ function speakers(mid, restart) {
         for (const s of await getSegs(mid)) if (s.spk || s.g || s.lines.some(l => l.s)) await patch('segs', [mid, s.idx], x => { x.lines = baseOf(x); delete x.g; delete x.mg; x.spk = 0; x.lines.forEach(l => delete l.s); });
         await patch('meetings', mid, m => { m.spk = { names: {}, info: {}, guess: {}, v: (m.spk?.v || 0) + 1 }; if (m.mixed) setMixed(m, false); });
       }
+      let gone = false;
       for (let tries = 0; ;) {
-        const m = await getMeeting(mid); if (!m) return;
-        const segs = usable(await getSegs(mid)); if (segs.every(s => s.spk)) break;
-        try { await labelBatch(m, segs, st); tries = 0; }
+        try { if (await spkLock(mid, async () => { const m = await getMeeting(mid), segs = m && usable(await getSegs(mid)); if (!m) return gone = true; if (segs.every(s => s.spk)) return true; await labelBatch(m, segs, st); })) break; tries = 0; } // 錄音中的批次可能還在跑，排在它後面
         catch (e) {
           if (e.kind !== 'wait' || ++tries > 3 || e.wait > 300) throw e;
           st.err = e.message; st.retryAt = Date.now() + e.wait * 1000; render();
@@ -1620,6 +1626,7 @@ function speakers(mid, restart) {
           st.err = ''; st.retryAt = 0; st.since = Date.now(); render();
         }
       }
+      if (gone) return;
       await nameSpeakers(mid, st).catch(() => {}); await patch('meetings', mid, m => { m.named = 1; }); // 名字只是輔助，推測失敗就留著代號讓使用者自己改
     } catch (e) { st.err = '講者沒有標完：' + e.message; }
     finally { st.busy = false; st.retryAt = 0; delete spkRuns[mid]; render(); }
@@ -1698,8 +1705,8 @@ function splitLine(l, words) {
   }
   return [{ ...l, s: main }];
 }
-async function labelBatch(m, segs, st, live) { // live：還沒轉文字的段落，文字也用這次聽到的
-  const todo = live || segs.filter(s => !s.spk), batch = nextBatch(todo);
+async function labelBatch(m, segs, st, live, pick) { // live：還沒轉文字的段落，文字也用這次聽到的；pick：指定這次要標的段落
+  const todo = live || pick || segs.filter(s => !s.spk), batch = nextBatch(todo);
   st.step = todo.length > batch.length || st.step ? `（這一批到 ${fmt(batch.at(-1).start + batch.at(-1).dur)}）` : ''; render();
   const tp = tape(), marks = []; for (const { id, clip } of await samples(segs)) { marks.push({ id, a: tp.add(clip), b: tp.sec }); tp.add(new Float32Array(8000)); }
   const main = tp.sec, at = []; for (const s of batch) at.push(tp.add(await pcm16(s.blob)));
@@ -1742,6 +1749,77 @@ async function nameSpeakers(mid, st) {
     const sp = x.spk; let hit = false;
     for (const y of got) { const name = (y.name || '').trim(); if (ids.includes(y.id) && !sp.names[y.id] && list.includes(name) && !Object.values(sp.names).includes(name)) { sp.names[y.id] = name; (sp.guess ||= {})[y.id] = hit = true; } }
     if (hit) sp.v++;
+  });
+}
+/* ---------- 錄音中就分批標講者、合併：散會後只剩最後一批 ---------- */
+// 同一場會議的標講者一次只送一批：每批的講者代號要靠前面標好的聲音樣本對回同一個人
+const queues = {};
+const inQueue = (name, fn) => { const run = (queues[name] || Promise.resolve()).then(fn); queues[name] = run.catch(() => {}); return run; };
+const spkLock = (mid, fn) => inQueue('spk-' + mid, fn);
+// 從頭數到第一段還沒轉完的為止；湊滿一整批（再多一段就超過 13 分鐘）才送，不滿的留到散會後
+function fullBatch(segs) {
+  const ready = []; for (const s of segs) { if (s.status === 'pending') break; if (s.status === 'done' && s.lines.length && !s.spk) ready.push(s); }
+  const batch = nextBatch(ready), dur = batch.reduce((n, s) => n + s.dur, 0);
+  return batch.length && (batch.length < ready.length || dur + cfg.segSec * 0.9 > SPK_SEC) ? ready : null;
+}
+const bgState = {}; // mid -> { busy, doing, note, until, stop, mixStop, mixFail }
+async function bgSpk(mid) {
+  const b = bgState[mid] ||= {};
+  if (b.busy) { b.again = true; return; }
+  b.busy = true;
+  try {
+    do {
+      b.again = false;
+      const m = await getMeeting(mid); if (!m?.early || !m.diarize || !cfg.gemini) break;
+      if (!b.stop && Date.now() >= (b.until || 0) && fullBatch(await getSegs(mid))) {
+        try {
+          await spkLock(mid, async () => {
+            const all = await getSegs(mid), pick = fullBatch(all); if (!pick) return; // 散會後的流程可能已經標好了
+            const batch = nextBatch(pick); b.doing = `Gemini 標講者中…（${fmt(batch[0].start)}～${fmt(batch.at(-1).start + batch.at(-1).dur)}）`; render();
+            await labelBatch(await getMeeting(mid), usable(all), {}, null, pick); b.again = true; b.note = ''; // 可能還有下一批
+          });
+        } catch (e) { // 錄音不受影響，這一批留到散會後再標
+          if (e.kind === 'wait' && e.wait <= 600) { b.until = Date.now() + e.wait * 1000; clearTimeout(b.timer); b.timer = setTimeout(() => bgSpk(mid), e.wait * 1000 + 500); }
+          else b.stop = 1;
+          b.note = `錄音中標講者沒有成功（${e.message}），${b.stop ? '散會後會再標一次' : '稍後自動再試'}`;
+        }
+        b.doing = '';
+      }
+      if (m.autoMix && !b.mixStop) {
+        try { await autoMix(mid, b); }
+        catch (e) { if (e.kind !== 'wait') b.mixStop = 1; } // 額度問題下一批再試；其他錯誤留給散會後
+      }
+    } while (b.again);
+  } finally { b.busy = false; b.doing = ''; render(); }
+}
+// 已標好講者、兩份文字都有、還沒合併的段落
+const mixRun = {};
+const mixable = (m, all) => m?.autoMix && cfg.gemini ? cmpSegs(all).filter(s => !s.g && s.alt != null && (!m.diarize || s.spk)) : [];
+// 自動合併：和「合併逐字稿」一樣讓 Gemini 從兩邊選字，選完直接套用；待確認的地方先用 AI 選的，之後可以在合併視窗改
+function autoMix(mid, show) {
+  return inQueue('mix-' + mid, async () => {
+    const m = await getMeeting(mid), all = await getSegs(mid), ids = new Set(spkIds(cmpSegs(all))), list = mixable(m, all).map(s => cmpRow(s, ids)); if (!list.length) return;
+    mixRun[mid] = 1; if (show) show.doing = 'Gemini 合併兩份逐字稿中…'; render();
+    const put = async xs => {
+      for (const x of xs) await patch('segs', [mid, x.s.idx], s => {
+        if (s.g) return; let base = x.lines; if (s.lines.length === base.length) base = base.map((l, k) => ({ ...l, s: s.lines[k].s ?? l.s })); // 合併中途改過的講者保留
+        s.mg = x.s.mg; s.g = base; s.lines = mixText({ ...x, lines: base });
+      });
+      if (xs.length) await patch('meetings', mid, y => setMixed(y, true));
+      render();
+    };
+    try {
+      for (const x of list) if (!x.s.mg && !x.parts.flatMap(spots).length) x.s.mg = x.parts.map(() => []); // 兩份一樣，不用問
+      await put(list.filter(x => x.s.mg));
+      let model = BEST;
+      for (const batch of mixBatches(list.filter(x => !x.s.mg))) {
+        for (let tries = 0; ;) {
+          try { if (await mixBatch(m, batch, model)) model = LITE; break; } // 主模型忙線或額度用完，後面直接用備援
+          catch (e) { if (e.kind !== 'wait' || ++tries > 2 || e.wait > 90) throw e; await new Promise(ok => setTimeout(ok, e.wait * 1000)); }
+        }
+        await put(batch);
+      }
+    } finally { delete mixRun[mid]; if (show) show.doing = ''; render(); }
   });
 }
 const spkBusy = st => st.retryAt ? `${st.err}，${Math.max(0, Math.ceil((st.retryAt - Date.now()) / 1000))} 秒後自動重試` : `Gemini 標講者中…${st.step || ''} ${Math.floor((Date.now() - st.since) / 1000)} 秒`;
@@ -1802,7 +1880,7 @@ function renderMix(m, segs, recording) {
   const b = $('btnCmp'), note = $('cmpNote'), st = spkState[m.id] || {}, ok = usable(segs), pend = segs.filter(s => s.status === 'pending');
   b.hidden = !cfg.gemini || recording || !m.ended || !ok.length && !pend.length; note.hidden = true; if (b.hidden) return;
   const late = ok.filter(s => s.src && s.alt == null), gem = ok.filter(s => m.diarize ? !s.spk : m.relay === 1 && cfg.relay && !s.src && s.alt == null), n = pend.length + late.length + gem.length;
-  b.disabled = !!n || !!st.busy; b.title = n ? '兩份文字都轉好才能合併' : ok.some(s => s.alt == null) ? '還沒有第二份文字，按下後會先問要不要送 Gemini 轉' : 'AI 看前後文，從兩份文字選出較對的字';
+  b.disabled = !!n || !!st.busy || !!mixRun[m.id]; b.title = mixRun[m.id] ? '正在自動合併，完成後可以按這裡檢查待確認的地方' : n ? '兩份文字都轉好才能合併' : ok.some(s => s.alt == null) ? '還沒有第二份文字，按下後會先問要不要送 Gemini 轉' : 'AI 看前後文，從兩份文字選出較對的字';
   if (!n) return;
   let at = groqEta([...pend, ...late]); const g = [...gem, ...(m.diarize || m.relay || groqOut() ? pend : [])];
   if (g.length) at = Math.max(at, Math.max(groqOut() || !pend.length ? Date.now() : groqEta(pend), gemUntil, st.retryAt || 0) + batches(g) * 90e3); // Gemini 一批抓 1.5 分鐘
@@ -1832,16 +1910,18 @@ async function runCompare() {
 }
 async function showCompare(mid) {
   const m = await getMeeting(mid), all = await getSegs(mid), segs = cmpSegs(all), ids = new Set(spkIds(segs)); if (cmpMid !== mid) return;
-  const flip = p => p.s != null ? p : { ...p, a: p.b, b: p.a, at: p.at || p.bt, bt: p.at || p.bt }; // 先由 Gemini 轉的段落，左右對調後一樣是 a＝Groq、b＝Gemini
-  cmpData = { m, late: usable(all).filter(s => s.src && s.alt == null).length, segs: segs.map(s => {
-    const lines = baseOf(s, ids), strip = l => [...l.text].filter(c => /[^\s\p{P}]/u.test(c)); let n = 0;
-    const right = cutText(s.alt, lines.flatMap(strip), lines.slice(0, -1).map(l => n += strip(l).length));
-    const parts = lines.map((l, k) => { const ps = partsOf(l.text, right[k]); return s.src ? ps.map(flip) : ps; }); if (s.mg && !parts.every((ps, k) => s.mg[k]?.length === spots(ps).length)) delete s.mg; // 舊版切法存下的選字對不上，重做
-    return { s, lines, right, parts };
-  }) };
+  cmpData = { m, late: usable(all).filter(s => s.src && s.alt == null).length, segs: segs.map(s => cmpRow(s, ids)) };
   if (!mixReady()) cmpView = 'cmp';
   if (!cmpRun) Object.assign(prog, { run: false, step: !mixReady() ? 'mix' : m.mixed ? 'done' : 'check' });
   drawCompare(); drawProg();
+}
+// 一段的兩份文字逐行對齊、拆出不同的地方；比較視窗和自動合併共用
+function cmpRow(s, ids) {
+  const flip = p => p.s != null ? p : { ...p, a: p.b, b: p.a, at: p.at || p.bt, bt: p.at || p.bt }; // 先由 Gemini 轉的段落，左右對調後一樣是 a＝Groq、b＝Gemini
+  const lines = baseOf(s, ids), strip = l => [...l.text].filter(c => /[^\s\p{P}]/u.test(c)); let n = 0;
+  const right = cutText(s.alt, lines.flatMap(strip), lines.slice(0, -1).map(l => n += strip(l).length));
+  const parts = lines.map((l, k) => { const ps = partsOf(l.text, right[k]); return s.src ? ps.map(flip) : ps; }); if (s.mg && !parts.every((ps, k) => s.mg[k]?.length === spots(ps).length)) delete s.mg; // 舊版切法存下的選字對不上，重做
+  return { s, lines, right, parts };
 }
 const mixReady = () => cmpData.segs.every(x => x.s.mg);
 function drawCompare() {
@@ -1880,7 +1960,7 @@ function baseOf(s, ids) {
   const now = new Map(s.lines.map(l => [l.k, l.s])); let prev = '';
   return s.g.map((l, k) => { const sp = now.get(k) ?? (!ids || ids.has(l.s) ? l.s : prev || l.s); prev = sp; return { ...l, s: sp }; }); // 講者以目前的為準
 }
-function setMixed(m, on) { m.mixed = on; m.old = {}; if (m.minutes) m.old.minutes = 1; for (const k of Object.keys(m.clean || {})) if (m.clean[k].length) m.old[k] = 1; }
+function setMixed(m, on) { m.mixed = on; if (!on) m.autoMix = 0; m.old = {}; if (m.minutes) m.old.minutes = 1; for (const k of Object.keys(m.clean || {})) if (m.clean[k].length) m.old[k] = 1; }
 const toks = s => [...s.matchAll(/\d(?:[\d,.:]*\d)?%?|[a-z][a-z\d]*(?:[-'’][a-z\d]+)*|[^\s\p{P}]|%/giu)].map(x => ({ c: [...x[0]].map(canon).join(''), i: x.index, e: x.index + x[0].length }));
 const nums = s => (s.normalize('NFKC').match(/\d[\d,.:]*|[一二三四五六七八九十兩百千萬億]{2,}|[一二三四五六七八九十兩](?=[、，,.條項次年月日號屆元人])/g) || []).map(x => [...x].map(canon).join('').replace(/[,.:]/g, '').replace(/^(\d?)十(\d?)$/, (_, a, b) => (a || 1) * 10 + +b)).join('|');
 // 把一行拆成「兩邊相同」和「兩邊不同」的小塊。數字和英文單字整個一起比，不拆開
@@ -2027,12 +2107,13 @@ function renderSpk(m, segs, recording) {
   renderMix(m, segs, recording);
   const bar = $('spkBar'), st = spkState[m.id] || {}, ids = spkIds(segs), ok = usable(segs), labeled = ok.filter(s => s.spk).length;
   const canRun = !!cfg.gemini && !recording && ok.length && !segs.some(s => s.status === 'pending');
-  bar.hidden = !ids.length && !canRun && !st.busy && !st.err;
+  const bg = bgState[m.id] || {}, bgMsg = bg.busy && bg.doing ? bg.doing : !recording && bg.mixFail ? `自動合併沒有完成：${bg.mixFail}。可以按「合併逐字稿」接著做` : recording && bg.note || '';
+  bar.hidden = !ids.length && !canRun && !st.busy && !st.err && !bgMsg;
   if (bar.hidden) return bar.replaceChildren();
   const frag = document.createDocumentFragment();
   ids.forEach((id, i) => { const b = el('button', 'who c' + i % 6, spkName(m, id) + (m.spk?.guess?.[id] ? '？' : '')); b.title = m.spk?.guess?.[id] ? 'Gemini 依對話推測的名字，點一下確認或修改' : '點一下改名字'; b.onclick = () => openSpk({ mid: m.id, id }); frag.append(b); });
   const stale = mode === 'minutes' && m.minutes && m.spk?.v && (m.minutes.spkv || 0) !== m.spk.v;
-  const msg = el('span', 'status' + (st.err ? ' err' : ''), st.busy ? spkBusy(st) : st.err ? st.err : stale ? '講者有更新，按右邊「重新整理」會議紀錄才會用上' : ids.length ? (m.spk?.guess && Object.keys(m.spk.guess).length ? '名字後面有？是推測的，' : '') + '點名字可以改' : ''); msg.id = 'spkMsg';
+  const msg = el('span', 'status' + (st.err ? ' err' : ''), st.busy ? spkBusy(st) : st.err ? st.err : bgMsg || (stale ? '講者有更新，按右邊「重新整理」會議紀錄才會用上' : ids.length ? (m.spk?.guess && Object.keys(m.spk.guess).length ? '名字後面有？是推測的，' : '') + '點名字可以改' : '')); msg.id = 'spkMsg';
   const go = el('button', 't', st.retryAt ? '立即重試' : !labeled ? '分辨講者' : labeled < ok.length ? '繼續標講者' : '重新標講者');
   go.hidden = !canRun || (st.busy && !st.retryAt); go.title = '用 Gemini Transcribe 1 聽錄音標出誰說的，每 13 分鐘錄音用 1 次額度';
   go.onclick = async () => {
