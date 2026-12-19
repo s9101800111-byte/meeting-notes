@@ -309,7 +309,7 @@ dialog label + .hint { margin-top:6px; }
   <label>整理用的 Gemini 模型 <small>分辨講者固定用 Gemini Transcribe 1，同一把金鑰就能用</small>
     <select id="kModel"><option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite（免費次數較多）</option><option value="gemini-4-hydrogen">Gemini 4 Hydrogen（品質較好，免費次數較少）</option></select>
   </label>
-  <label class="check"><input id="kRelay" type="checkbox">Groq 額度用完時，改用 Gemini 轉文字 <small>逐字稿不中斷，Groq 恢復後再自動補一份，兩份都好了可以按「合併逐字稿」。</small></label>
+  <label class="check"><input id="kRelay" type="checkbox">Groq 額度用完時，改用 Gemini 轉文字 <small>逐字稿不中斷，Groq 恢復後再自動補一份，兩份都好了，有勾分辨講者的會議會自動合併，其他可以按「合併逐字稿」。</small></label>
   <p class="notice">如果是機密會議使用，建議使用付費金鑰。</p>
   </div>
   <div class="row"><button id="btnTest" class="ghost">測試金鑰</button><span class="spacer"></span><button id="btnCancel">取消</button><button id="btnSave" class="primary">儲存</button></div>
@@ -341,7 +341,7 @@ dialog label + .hint { margin-top:6px; }
 </dialog>
 
 <dialog id="cmpDlg">
-  <h2>合併逐字稿</h2>
+  <h2 id="cmpTitle">合併逐字稿</h2>
   <p class="hint">同一段錄音，分別由 Groq Whisper 和 Gemini Transcribe 1 轉成文字。標色的是兩邊不同的字，不代表哪邊錯；點時間可以聽原音確認。按「套用合併版」之前，都不會改到逐字稿。</p>
   <p id="cmpTerms" class="hint" hidden></p>
   <p id="mixHint" class="hint" hidden></p>
@@ -1065,7 +1065,7 @@ function relayText(m, segs) {
   const left = segs.filter(s => s.src && s.alt == null).length, ok = usable(segs), two = ok.filter(s => s.alt == null).length;
   if (left) return `，Groq 還有 ${left} 段要補第二份`;
   if (two) return !m.diarize && cfg.relay ? `，Gemini 還有 ${two} 段要補第二份` : '';
-  return ok.length && cfg.gemini && !ok.every(s => s.g) ? '。兩份文字都轉好了，可以按「合併逐字稿」' : '';
+  return ok.length && cfg.gemini && !ok.every(s => s.g) ? `。兩份文字都轉好了，可以按「${cmpLabel(segs)}」` : '';
 }
 // 把 Gemini 聽到的字排成一行一行：換人、句子結束、停頓，或太長時換行
 function linesOf(words, s) {
@@ -1876,18 +1876,22 @@ function groqEta(list) {
   return t;
 }
 // 兩份文字都好了才亮。會自己補的顯示還差多少；不會自己補的（沒勾分辨講者）先亮著，按了再問要不要送 Gemini
+// 已經合併過（自動或手動）的會議，按鈕是用來檢查待確認的字、改字或換回原文；還沒合併的才叫「合併逐字稿」
+const cmpLabel = segs => segs.some(s => s.g) ? '檢查合併' : '合併逐字稿';
+const askLeft = segs => segs.filter(s => s.g && s.mg).reduce((n, s) => n + s.mg.flat().filter(g => g.q).length, 0);
 function renderMix(m, segs, recording) {
   const b = $('btnCmp'), note = $('cmpNote'), st = spkState[m.id] || {}, ok = usable(segs), pend = segs.filter(s => s.status === 'pending');
   b.hidden = !cfg.gemini || recording || !m.ended || !ok.length && !pend.length; note.hidden = true; if (b.hidden) return;
+  const left = askLeft(segs); b.textContent = cmpLabel(segs) + (left ? `（${left}）` : '');
   const late = ok.filter(s => s.src && s.alt == null), gem = ok.filter(s => m.diarize ? !s.spk : m.relay === 1 && cfg.relay && !s.src && s.alt == null), n = pend.length + late.length + gem.length;
-  b.disabled = !!n || !!st.busy || !!mixRun[m.id]; b.title = mixRun[m.id] ? '正在自動合併，完成後可以按這裡檢查待確認的地方' : n ? '兩份文字都轉好才能合併' : ok.some(s => s.alt == null) ? '還沒有第二份文字，按下後會先問要不要送 Gemini 轉' : 'AI 看前後文，從兩份文字選出較對的字';
+  b.disabled = !!n || !!st.busy || !!mixRun[m.id]; b.title = mixRun[m.id] ? '正在自動合併，完成後可以按這裡檢查待確認的地方' : n ? '兩份文字都轉好才能合併' : ok.some(s => s.alt == null) ? '還沒有第二份文字，按下後會先問要不要送 Gemini 轉' : segs.some(s => s.g) ? (left ? `還有 ${left} 處待確認（AI 沒把握或兩邊數字不同），點開可以聽錄音決定` : '看合併的結果，可以改字或換回原文') : 'AI 看前後文，從兩份文字選出較對的字';
   if (!n) return;
   let at = groqEta([...pend, ...late]); const g = [...gem, ...(m.diarize || m.relay || groqOut() ? pend : [])];
   if (g.length) at = Math.max(at, Math.max(groqOut() || !pend.length ? Date.now() : groqEta(pend), gemUntil, st.retryAt || 0) + batches(g) * 90e3); // Gemini 一批抓 1.5 分鐘
   note.hidden = false; note.textContent = `還差 ${n} 段` + (gem.length && st.err && !st.busy ? '，請按「繼續標講者」' : isFinite(at) && cfg.groq ? `，約 ${clockAt(Math.max(at, Date.now() + 60e3))} 完成` : '');
 }
 async function openCompare() {
-  const mid = viewId, n = batches(cmpTodo(cmpSegs(await getSegs(mid))));
+  const mid = viewId, all = await getSegs(mid), n = batches(cmpTodo(cmpSegs(all))); $('cmpTitle').textContent = cmpLabel(all);
   if (n && !cmpRun && !confirm(`合併需要第二份文字，要先把這場錄音送給 Gemini Transcribe 1 轉一次，會用 ${n} 次額度（免費版每天 300 次）。機密會議請不要用免費金鑰。要繼續嗎？`)) return;
   cmpMid = mid; cmpView = 'mix'; if (!cmpRun) Object.assign(prog, { run: false, step: n ? 'hear' : 'mix' }); $('cmpRows').replaceChildren(); for (const id of ['cmpTerms', 'cmpTabs', 'mixGo', 'mixUse', 'mixUndo', 'mixHint']) $(id).hidden = true; $('cmpDlg').showModal(); drawProg(); runCompare();
 }
@@ -2061,7 +2065,7 @@ async function makeMix() {
 }
 function mixRow(x, k) {
   const row = el('div', 'cmp mix'), body = el('div'), picks = x.s.mg[k], ps = x.parts[k]; let n = 0;
-  const save = async () => { const mg = x.s.mg; await patch('segs', [x.s.mid, x.s.idx], s => { s.mg = mg; }); const next = mixRow(x, k); row.replaceWith(next); mixCount(); return next; };
+  const save = async () => { const mg = x.s.mg; await patch('segs', [x.s.mid, x.s.idx], s => { s.mg = mg; }); render(); const next = mixRow(x, k); row.replaceWith(next); mixCount(); return next; };
   row.dataset.same = +!picks.some(g => g.q);
   for (const p of ps) {
     if (p.s != null) { body.append(p.s); continue; }
@@ -2107,7 +2111,7 @@ function renderSpk(m, segs, recording) {
   renderMix(m, segs, recording);
   const bar = $('spkBar'), st = spkState[m.id] || {}, ids = spkIds(segs), ok = usable(segs), labeled = ok.filter(s => s.spk).length;
   const canRun = !!cfg.gemini && !recording && ok.length && !segs.some(s => s.status === 'pending');
-  const bg = bgState[m.id] || {}, bgMsg = bg.busy && bg.doing ? bg.doing : !recording && bg.mixFail ? `自動合併沒有完成：${bg.mixFail}。可以按「合併逐字稿」接著做` : recording && bg.note || '';
+  const bg = bgState[m.id] || {}, bgMsg = bg.busy && bg.doing ? bg.doing : !recording && bg.mixFail ? `自動合併沒有完成：${bg.mixFail}。可以按「${cmpLabel(segs)}」接著做` : recording && bg.note || '';
   bar.hidden = !ids.length && !canRun && !st.busy && !st.err && !bgMsg;
   if (bar.hidden) return bar.replaceChildren();
   const frag = document.createDocumentFragment();
